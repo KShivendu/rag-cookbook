@@ -312,4 +312,9 @@ This file captures what was changed in recent agent sessions so you don't have t
   turn the panel into a compact bottom sheet, and make controls a slim
   horizontally-scrollable bar on phones. Verified on a 390x844 viewport:
   tap-to-snap-query, animation advancing, hubs, and both globe/flat all work.
+- **Index download progress bar**: `loadIndex` now streams the `.bin` itself
+  (ReadableStream + Content-Length), shows a top progress bar
+  ("downloading index… 71% (144/202 MB)"), then hands the in-memory blob to
+  feder via a blob URL (revoked after load). Big help for the larger indexes.
+- **Default dataset is now 8k** (50k embed is ~203MB — too heavy to auto-load).
 

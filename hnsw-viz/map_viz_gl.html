@@ -49,6 +49,13 @@
       box-shadow: 0 2px 10px rgba(0,0,0,.5); }
     .maplibregl-popup.hov-popup .maplibregl-popup-tip { display: none; }
     .maplibregl-popup.hov-popup .lvl { color: #9fc7ff; font-weight: 700; }
+    /* index download progress bar */
+    #dl-bar { position: absolute; top: 0; left: 0; right: 0; height: 22px; display: none;
+      background: rgba(7, 11, 24, 0.92); border-bottom: 1px solid #1c2c50; z-index: 6; }
+    #dl-fill { position: absolute; inset: 0 auto 0 0; width: 0;
+      background: linear-gradient(90deg, #2d65ff, #56cfe1); transition: width .12s linear; }
+    #dl-text { position: relative; display: block; text-align: center; line-height: 22px;
+      font-size: 11px; color: #dce9ff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
 
     /* Mobile / small screens (LinkedIn is mostly viewed on phones): keep the
        globe the hero, shrink the chrome, make the panel a compact bottom sheet. */
@@ -81,8 +88,8 @@
     <div id="controls">
       <label>Dataset:
         <select id="dataset-select" style="background:#0c1326;border:1px solid #23335c;color:#e7f0ff;padding:6px 8px;border-radius:6px;">
-          <option value="50000" selected>Geonames 50k</option>
-          <option value="8000">Geonames 8k</option>
+          <option value="8000" selected>Geonames 8k</option>
+          <option value="50000">Geonames 50k</option>
         </select>
       </label>
       <label>Source:
@@ -114,6 +121,7 @@
     </div>
     <div id="stage">
       <div id="map"></div>
+      <div id="dl-bar"><div id="dl-fill"></div><span id="dl-text"></span></div>
       <div id="panel">
         <h3>Traversal</h3>
         <div id="step-readout" class="ctx">—</div>
@@ -400,25 +408,64 @@
       if (map.getSource('hubs')) map.getSource('hubs').setData(fc(
         geoCoords.map((g, i) => (g && topLevelOf(i) >= 2) ? cityFeature(i) : null).filter(Boolean)))
     }
+    // index-download progress bar
+    const dlBar = document.querySelector('#dl-bar')
+    const dlFill = document.querySelector('#dl-fill')
+    const dlText = document.querySelector('#dl-text')
+    const mb = (b) => (b / 1048576).toFixed(0)
+    const showDl = () => { dlBar.style.display = 'block'; dlFill.style.width = '0%'; dlText.textContent = 'downloading index…' }
+    const hideDl = () => { dlBar.style.display = 'none' }
+    const setDl = (frac, recv, total) => {
+      dlFill.style.width = Math.round(frac * 100) + '%'
+      dlText.textContent = total
+        ? `downloading index… ${Math.round(frac * 100)}% (${mb(recv)} / ${mb(total)} MB)`
+        : `downloading index… ${mb(recv)} MB`
+    }
+    // Stream the index .bin so we can show progress, then hand the in-memory
+    // blob to feder (feder fetches the blob URL instantly). Returns a blob URL.
+    const fetchIndexWithProgress = async (url) => {
+      showDl()
+      const resp = await fetch(url)
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+      const total = +(resp.headers.get('content-length') || 0)
+      if (!resp.body) {  // no streaming support -> single shot
+        const buf = await resp.arrayBuffer()
+        setDl(1, buf.byteLength, buf.byteLength)
+        return URL.createObjectURL(new Blob([buf]))
+      }
+      const reader = resp.body.getReader()
+      const chunks = []
+      let received = 0
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        chunks.push(value); received += value.length
+        setDl(total ? received / total : 0, received, total)
+      }
+      return URL.createObjectURL(new Blob(chunks))
+    }
+
     const loadIndex = async (file) => {
       setStatus(`Loading index "${file}"…`)
-      // Pre-check existence so a not-yet-built index fails cleanly.
+      let blobUrl = null
       try {
-        const head = await fetch(file, { method: 'HEAD' })
-        if (!head.ok) throw new Error(`HTTP ${head.status}`)
-      } catch {
-        feder = null
+        blobUrl = await fetchIndexWithProgress(file)
+      } catch (err) {
+        feder = null; hideDl()
         setStatus(`Index "${file}" not available yet (the ${sourceKind()} index for this dataset may still be building).`, true)
         return
       }
       try {
-        feder = new Feder({ filePath: file, source: 'hnswlib' })
+        feder = new Feder({ filePath: blobUrl, source: 'hnswlib' })
         await feder.initFederPromise
         await feder.federIndex.getVectorsCount()
       } catch (err) {
         feder = null
         setStatus(`Failed to load index "${file}": ${err.message}`, true)
         return
+      } finally {
+        if (blobUrl) URL.revokeObjectURL(blobUrl)
+        hideDl()
       }
       nodeLevels = await feder.federIndex.getHnswNodeLevels()
       rebuildAllCities()
