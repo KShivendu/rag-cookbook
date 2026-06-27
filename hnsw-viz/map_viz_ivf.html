@@ -200,7 +200,7 @@
 
     // ---- index + cluster state ---------------------------------------------
     let feder = null, wordToId = {}, lastRun = null
-    let nlist = 0, assignment = [], centroidsLL = []   // per-city clusterId; centroid lng/lat (geo only)
+    let nlist = 0, assignment = [], centroidsLL = [], clusterSizes = []   // per-city clusterId; centroid lng/lat (geo only); #cities per cluster
 
     // download-progress bar (stream the .faiss, hand blob to feder)
     const dlBar = document.querySelector('#dl-bar'), dlFill = document.querySelector('#dl-fill'), dlText = document.querySelector('#dl-text')
@@ -224,6 +224,8 @@
       const lists = idx.invlists.data
       assignment = new Array(mediaUrls.length).fill(-1)
       lists.forEach((cell, clusterId) => { (cell.ids || []).forEach((id) => { assignment[id] = clusterId }) })
+      clusterSizes = new Array(nlist).fill(0)
+      assignment.forEach((c) => { if (c >= 0) clusterSizes[c]++ })
       // centroids (geo only -> lng/lat)
       centroidsLL = []
       const cvecs = idx.childIndex && idx.childIndex.vectors
@@ -276,7 +278,7 @@
       if (centroidsLL.length) {
         probed.slice(0, revealCount).forEach((cid) => {
           if (!centroidsLL[cid]) return
-          pc.push({ type: 'Feature', geometry: { type: 'Point', coordinates: centroidsLL[cid] }, properties: {} })
+          pc.push({ type: 'Feature', geometry: { type: 'Point', coordinates: centroidsLL[cid] }, properties: { cid } })
           if (targetLL) lines.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: [targetLL, centroidsLL[cid]] }, properties: {} })
         })
       }
@@ -462,26 +464,33 @@
         paint: { 'circle-radius': 1.6, 'circle-color': ['get', 'color'], 'circle-opacity': 0.4 } })
       map.addSource('active', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'active', type: 'circle', source: 'active',
-        paint: { 'circle-radius': 2.6, 'circle-color': ['get', 'color'], 'circle-opacity': 0.95,
-          'circle-stroke-color': '#fff', 'circle-stroke-width': 0.3 } })
+        paint: { 'circle-radius': 2.1, 'circle-color': ['get', 'color'], 'circle-opacity': 0.7 } })
       map.addSource('probe-lines', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'probe-lines', type: 'line', source: 'probe-lines',
         paint: { 'line-color': '#FFC247', 'line-width': 1, 'line-opacity': 0.5 } })
+      // centroids = the coarse anchors (IVF analog of HNSW upper-level hubs):
+      // prominent by default; probed ones get an amber ring on query.
       map.addSource('centroids', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'centroids', type: 'circle', source: 'centroids',
-        paint: { 'circle-radius': 2.5, 'circle-color': '#cfe0ff', 'circle-opacity': 0.5,
-          'circle-stroke-color': '#05070f', 'circle-stroke-width': 0.6 } })
+        paint: { 'circle-radius': 4, 'circle-color': '#e7f0ff', 'circle-opacity': 0.9,
+          'circle-stroke-color': '#0a1530', 'circle-stroke-width': 1.2 } })
       map.addSource('probed-centroids', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'probed-centroids', type: 'circle', source: 'probed-centroids',
-        paint: { 'circle-radius': 5, 'circle-color': '#FFFFFF', 'circle-stroke-color': '#FFC247', 'circle-stroke-width': 1.5 } })
+        paint: { 'circle-radius': 6.5, 'circle-color': '#FFFFFF', 'circle-stroke-color': '#FFC247', 'circle-stroke-width': 2.5 } })
 
       // hover tooltip: city name + its cell
       const hov = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'hov-popup' })
       map.on('mousemove', (e) => {
-        const f = map.queryRenderedFeatures(e.point, { layers: ['active', 'cities'] })[0]
+        // centroids first (they sit on top and are the anchors)
+        const f = map.queryRenderedFeatures(e.point, { layers: ['probed-centroids', 'centroids', 'active', 'cities'] })[0]
         if (!f) { hov.remove(); map.getCanvas().style.cursor = 'crosshair'; return }
         map.getCanvas().style.cursor = 'pointer'
-        hov.setLngLat(e.lngLat).setHTML(`<b>${mediaUrls[f.properties.id] || '#' + f.properties.id}</b><br>cluster <span class="cell">#${f.properties.c}</span>`).addTo(map)
+        if (f.properties.cid !== undefined) {
+          const cid = f.properties.cid
+          hov.setLngLat(e.lngLat).setHTML(`centroid · cluster <span class="cell">#${cid}</span><br><span style="color:#8aa0c6">${clusterSizes[cid] || 0} cities · not a real place</span>`).addTo(map)
+        } else {
+          hov.setLngLat(e.lngLat).setHTML(`<b>${mediaUrls[f.properties.id] || '#' + f.properties.id}</b><br>cluster <span class="cell">#${f.properties.c}</span>`).addTo(map)
+        }
       })
 
       applySourceUi()
