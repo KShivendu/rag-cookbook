@@ -124,6 +124,20 @@
     }
     const easeInOut = (t) => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
 
+    // Parse "lat, lon" / "lat lon" -> [lon, lat] (or null). Matches the
+    // geographic index's encoding: lat/lon -> 3D unit-sphere vector.
+    const parseLatLon = (s) => {
+      const m = s.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/)
+      if (!m) return null
+      const lat = parseFloat(m[1]), lon = parseFloat(m[2])
+      if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null
+      return [lon, lat]
+    }
+    const latLonToXyz = (lat, lon) => {
+      const la = lat * Math.PI / 180, lo = lon * Math.PI / 180
+      return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)]
+    }
+
     // Great-circle arc as [lng,lat] points, longitudes unwrapped for clean
     // antimeridian crossings (renderWorldCopies handles the wrap).
     const greatCircle = (a, b, frac = 1, n = 48) => {
@@ -214,12 +228,13 @@
       if (targetMarker) { targetMarker.remove(); targetMarker = null }
       topkMarkers.forEach(m => m.remove()); topkMarkers = []
     }
-    const makeMarker = (id, kind, color, label) => {
+    const makeMarkerAt = (lngLat, kind, color, label) => {
       const el = document.createElement('div')
       el.className = 'city-marker' + (kind === 'target' ? ' target' : '')
       el.innerHTML = `<span class="dot" style="background:${color}"></span><span class="lbl">${label}</span>`
-      return new maplibregl.Marker({ element: el, anchor: 'left' }).setLngLat(lonlat(id)).addTo(map)
+      return new maplibregl.Marker({ element: el, anchor: 'left' }).setLngLat(lngLat).addTo(map)
     }
+    const makeMarker = (id, kind, color, label) => makeMarkerAt(lonlat(id), kind, color, label)
 
     const renderFrame = () => {
       if (!trace || !map.getSource('arcs')) return
@@ -273,7 +288,7 @@
     const renderTopkPanel = () => {
       renderLevelLegend()
       const body = document.querySelector('#topk-body')
-      const tgt = trace.targetId != null ? lonlat(trace.targetId) : null
+      const tgt = trace.targetLngLat || (trace.targetId != null ? lonlat(trace.targetId) : null)
       document.querySelector('#topk-ctx').textContent = `Query: ${trace.queryLabel}`
       body.innerHTML = ''
       trace.topk.forEach((t, i) => {
@@ -324,16 +339,20 @@
       feder = new Feder({ filePath: file, source: 'hnswlib' })
       await feder.initFederPromise
       if (lastRun?.type === 'id') await runByTargetId(lastRun.id)
-      else if (lastRun?.type === 'vector') await runByVector(lastRun.vector, lastRun.label)
+      else if (lastRun?.type === 'latlon' && sourceKind() === 'geo') await runByLatLon(lastRun.lat, lastRun.lon)
+      else if (lastRun?.type === 'vector' && sourceKind() === 'embed') await runByVector(lastRun.vector, lastRun.label)
       else await runByTargetId(Math.floor(Math.random() * mediaUrls.length))
     }
-    const startTrace = (sr, targetId, queryLabel) => {
+    const startTrace = (sr, targetId, queryLabel, targetLngLat = null) => {
       const events = buildSearchStepEvents(sr)
       trace = { events, greedy: buildGreedyPath(sr, events), visited: buildVisitedOrder(events),
-        targetId, topk: (sr.topkResults || []).slice(0, TOP_K).map(t => ({ id: t.id, dis: t.dis })), queryLabel }
+        targetId, targetLngLat, topk: (sr.topkResults || []).slice(0, TOP_K).map(t => ({ id: t.id, dis: t.dis })), queryLabel }
       clearCityMarkers()
-      if (targetId != null && lonlat(targetId))
-        targetMarker = makeMarker(targetId, 'target', '#FFFFFF', `query: ${(mediaUrls[targetId] || '').split(',')[0]}`)
+      const tll = targetLngLat || (targetId != null ? lonlat(targetId) : null)
+      if (tll) {
+        const lbl = targetLngLat ? queryLabel : `query: ${(mediaUrls[targetId] || '').split(',')[0]}`
+        targetMarker = makeMarkerAt(tll, 'target', '#FFFFFF', lbl)
+      }
       progress = 0; playing = true; lastTs = null; playBtn.textContent = '⏸ Pause'
       renderTopkPanel(); renderFrame(); startLoop()
     }
@@ -350,16 +369,27 @@
       startTrace(rec, null, label)
       setStatus(`Search for "${label}".`)
     }
+    // Search from an arbitrary point (typed coords or a map/globe click). Only
+    // valid for the geographic source (lat/lon -> 3D unit-sphere vector).
+    const runByLatLon = async (lat, lon) => {
+      lastRun = { type: 'latlon', lat, lon }
+      const rec = await feder.federIndex.getSearchRecords(latLonToXyz(lat, lon), { k: TOP_K, ef: Math.max(16, TOP_K) })
+      startTrace(rec, null, `(${lat.toFixed(3)}, ${lon.toFixed(3)})`, [lon, lat])
+      setStatus(`[geo] Search from (${lat.toFixed(3)}, ${lon.toFixed(3)}) (${rec.searchRecords.length} levels).`)
+    }
     const runQuery = async () => {
       const q = document.querySelector('#query-input').value.trim()
       if (!q) return
-      const id = wordToId[q.toLowerCase()]
-      if (id != null) { await runByTargetId(id); return }
-      // free text needs the embedding model -> only valid for the embedding source
       if (sourceKind() === 'geo') {
-        setStatus('Geographic source: pick an indexed city (free text needs the Embedding source).', true)
+        const ll = parseLatLon(q)
+        if (ll) { await runByLatLon(ll[1], ll[0]); return }
+        const cid = wordToId[q.toLowerCase()]
+        if (cid != null) { await runByTargetId(cid); return }
+        setStatus('Geographic source: enter "lat, lon", pick an indexed city, or click the map.', true)
         return
       }
+      const id = wordToId[q.toLowerCase()]
+      if (id != null) { await runByTargetId(id); return }
       const url = document.querySelector('#embed-url').value.trim()
       try {
         setStatus(`Embedding "${q}"…`)
@@ -369,7 +399,24 @@
         await runByVector(data.embeddings[0], q + ' (free text)')
       } catch (err) { setStatus(`Not an indexed city and embed server unavailable: ${err.message}`, true) }
     }
-    sourceSelect.addEventListener('change', () => loadIndex(sourceSelect.value))
+    const applySourceUi = () => {
+      const geo = sourceKind() === 'geo'
+      document.querySelector('#query-input').placeholder = geo
+        ? 'lat, lon  ·  or city  ·  or click the map'
+        : 'city, state, country (or free text)'
+      map.getCanvas().style.cursor = geo ? 'crosshair' : ''
+    }
+    sourceSelect.addEventListener('change', () => { applySourceUi(); loadIndex(sourceSelect.value) })
+
+    // Click the map/globe to traverse from that point (geographic source only).
+    // maplibre gives real lng/lat from e.lngLat on both mercator and globe.
+    map.on('click', (e) => {
+      if (sourceKind() !== 'geo' || !feder) {
+        if (sourceKind() !== 'geo') setStatus('Switch Source to "Geographic" to search by map click.', true)
+        return
+      }
+      runByLatLon(e.lngLat.lat, e.lngLat.lng)
+    })
 
     document.querySelector('#run-btn').addEventListener('click', runQuery)
     document.querySelector('#query-input').addEventListener('keydown', e => { if (e.key === 'Enter') runQuery() })
@@ -425,6 +472,7 @@
         paint: { 'circle-radius': 4.5, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#05070f', 'circle-stroke-width': 1 } })
 
       // feder index (search only) — uses the selected source
+      applySourceUi()
       await loadIndex(sourceSelect.value)
     })
   </script>
