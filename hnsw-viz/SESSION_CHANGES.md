@@ -306,4 +306,10 @@ This file captures what was changed in recent agent sessions so you don't have t
   (interrupted write) -> garbage neighbors. The npy was fine; rebuilt from
   `emb_50000.npy` and integrity-checked. Lesson: after `build_index_from_npy.py`,
   verify a self-query returns the city itself at dist 0.
+- Query UI: the resolved **full** "City, State, Country" now shows in the panel
+  ("Query: …"), the target marker, and the query text box (synced on click/random).
+- **Mobile / LinkedIn responsive layout**: `@media` rules shrink the chrome,
+  turn the panel into a compact bottom sheet, and make controls a slim
+  horizontally-scrollable bar on phones. Verified on a 390x844 viewport:
+  tap-to-snap-query, animation advancing, hubs, and both globe/flat all work.
 
