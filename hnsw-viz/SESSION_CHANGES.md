@@ -317,4 +317,10 @@ This file captures what was changed in recent agent sessions so you don't have t
   ("downloading index… 71% (144/202 MB)"), then hands the in-memory blob to
   feder via a blob URL (revoked after load). Big help for the larger indexes.
 - **Default dataset is now 8k** (50k embed is ~203MB — too heavy to auto-load).
+- **Free-text (mxbai) over the network**: the embed-server URL now defaults to
+  `http://<page-host>:8766` (was hardcoded 127.0.0.1, which broke for tailscale
+  viewers). Run the server with `--host 0.0.0.0`. Verified: "tropical beach
+  resort" -> Cayman/Aruba/Panama beach places.
+- **Mobile panel collapses by default** with a "tap to expand" hint (a slim
+  bottom bar); tap toggles. Desktop unchanged (always open, toggle hidden).
 

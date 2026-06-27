@@ -56,6 +56,9 @@
       background: linear-gradient(90deg, #2d65ff, #56cfe1); transition: width .12s linear; }
     #dl-text { position: relative; display: block; text-align: center; line-height: 22px;
       font-size: 11px; color: #dce9ff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+    /* collapsible panel (mobile): toggle hidden on desktop */
+    #panel-toggle { display: none; width: 100%; background: none; border: 0; cursor: pointer;
+      color: #9fc7ff; font-size: 12px; font-weight: 600; padding: 2px 0 8px; text-align: center; }
 
     /* Mobile / small screens (LinkedIn is mostly viewed on phones): keep the
        globe the hero, shrink the chrome, make the panel a compact bottom sheet. */
@@ -69,9 +72,14 @@
       #timeline { flex: 1 1 100%; }
       #panel {
         top: auto; bottom: 8px; left: 8px; right: 8px; width: auto;
-        max-height: 42vh; padding: 10px 12px; font-size: 11px;
+        max-height: 42vh; padding: 8px 12px 10px; font-size: 11px;
       }
       #panel h3 { font-size: 13px; }
+      #panel-toggle { display: block; }
+      /* collapsed: show only the toggle (a slim tap-to-expand bar) */
+      #panel.collapsed { max-height: none; padding: 0; }
+      #panel.collapsed > *:not(#panel-toggle) { display: none; }
+      #panel.collapsed #panel-toggle { padding: 9px 0; }
       .city-marker .lbl { font-size: 9px; }
       .maplibregl-ctrl-bottom-right { display: none; } /* free up space; pinch-zoom works */
     }
@@ -115,7 +123,7 @@
       <button id="reset-view-btn" class="secondary">Reset View</button>
       <label><input id="all-cities-toggle" type="checkbox" checked /> Dataset backdrop</label>
       <span style="width:1px;height:22px;background:#1c2c50;"></span>
-      <label>Embed: <input id="embed-url" type="text" value="http://127.0.0.1:8766" style="min-width:170px;" /></label>
+      <label>Embed: <input id="embed-url" type="text" style="min-width:170px;" /></label>
       <button id="embed-connect-btn" class="secondary">Connect</button>
       <span id="status">loading…</span>
     </div>
@@ -123,6 +131,7 @@
       <div id="map"></div>
       <div id="dl-bar"><div id="dl-fill"></div><span id="dl-text"></span></div>
       <div id="panel">
+        <button id="panel-toggle" type="button"></button>
         <h3>Traversal</h3>
         <div id="step-readout" class="ctx">—</div>
         <h3 style="margin-top:10px;">Top-K results</h3>
@@ -166,6 +175,10 @@
     // Populated on dataset load (mutable so closures read the live arrays).
     let mediaUrls = [], geoCoords = []
     const TOP_K = 10
+
+    // Embed server defaults to the page host (so free-text works locally AND
+    // over tailscale; 127.0.0.1 would point at the viewer's own device).
+    document.querySelector('#embed-url').value = `http://${location.hostname || '127.0.0.1'}:8766`
 
     const statusEl = document.querySelector('#status')
     const setStatus = (m, e = false) => { statusEl.textContent = m; statusEl.classList.toggle('error', !!e) }
@@ -569,6 +582,17 @@
     }
     sourceSelect.addEventListener('change', () => { applySourceUi(); loadIndex(activeIndexFile()) })
     datasetSelect.addEventListener('change', () => loadDataset(datasetSelect.value))
+
+    // Collapsible results panel (mobile): collapsed by default with an expand hint.
+    const panel = document.querySelector('#panel')
+    const panelToggle = document.querySelector('#panel-toggle')
+    const isMobile = () => window.matchMedia('(max-width: 760px)').matches
+    const setPanelCollapsed = (c) => {
+      panel.classList.toggle('collapsed', c)
+      panelToggle.textContent = c ? '▴  Results & traversal — tap to expand' : '▾  tap to hide'
+    }
+    panelToggle.addEventListener('click', () => setPanelCollapsed(!panel.classList.contains('collapsed')))
+    setPanelCollapsed(isMobile())  // collapsed on phones, open on desktop
 
     // Nearest indexed city to a (lat,lon) by great-circle distance.
     const nearestCityId = (lat, lon) => {
