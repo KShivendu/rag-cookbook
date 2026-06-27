@@ -64,6 +64,7 @@
         <select id="source-select" style="background:#0c1326;border:1px solid #23335c;color:#e7f0ff;padding:6px 8px;border-radius:6px;">
           <option value="embed" selected>Embedding (mxbai)</option>
           <option value="geo">Geographic (lat/long)</option>
+          <option value="geoclip">GeoCLIP (learned location)</option>
         </select>
       </label>
       <label>Query:
@@ -118,9 +119,11 @@
     // index (all row-aligned). Words are imported dynamically on dataset change.
     const DATASETS = {
       '50000': { label: 'Geonames 50k', words: './cities_geonames_50000.js',
-        embed: 'hnsw_index_cities_geonames_50000.bin', geo: 'hnsw_index_geo_50000.bin' },
+        embed: 'hnsw_index_cities_geonames_50000.bin', geo: 'hnsw_index_geo_50000.bin',
+        geoclip: 'hnsw_index_geoclip_50000.bin' },
       '8000': { label: 'Geonames 8k', words: './words_cities_geonames_8000.js',
-        embed: 'hnsw_index_cities_geonames_8000.bin', geo: 'hnsw_index_geo_8000.bin' },
+        embed: 'hnsw_index_cities_geonames_8000.bin', geo: 'hnsw_index_geo_8000.bin',
+        geoclip: 'hnsw_index_geoclip_8000.bin' },
     }
     const datasetSelect = document.querySelector('#dataset-select')
     const sourceSelect = document.querySelector('#source-select')
@@ -436,7 +439,7 @@
       const target = await feder.federIndex.getVectorById(id)
       const rec = await feder.federIndex.getSearchRecords(target, { k: TOP_K, ef: Math.max(16, TOP_K) })
       startTrace(rec, id, mediaUrls[id] || `#${id}`)
-      setStatus(`[${sourceKind() === 'geo' ? 'geo' : 'embed'}] Search from "${mediaUrls[id]}" (${rec.searchRecords.length} levels).`)
+      setStatus(`[${sourceKind()}] Search from "${mediaUrls[id]}" (${rec.searchRecords.length} levels).`)
     }
     const runByVector = async (vector, label) => {
       lastRun = { type: 'vector', vector, label }
@@ -464,7 +467,12 @@
         return
       }
       const id = wordToId[q.toLowerCase()]
-      if (id != null) { await runByTargetId(id); return }
+      if (id != null) { await runByTargetId(id); return }  // works for embed + geoclip (stored vector)
+      if (sourceKind() === 'geoclip') {
+        setStatus('GeoCLIP source: pick an indexed city (free-text / coords need a GeoCLIP server).', true)
+        return
+      }
+      // embedding source: free text via the embed server
       const url = document.querySelector('#embed-url').value.trim()
       try {
         setStatus(`Embedding "${q}"…`)
@@ -475,23 +483,42 @@
       } catch (err) { setStatus(`Not an indexed city and embed server unavailable: ${err.message}`, true) }
     }
     const applySourceUi = () => {
-      const geo = sourceKind() === 'geo'
-      document.querySelector('#query-input').placeholder = geo
-        ? 'lat, lon  ·  or city  ·  or click the map'
-        : 'city, state, country (or free text)'
-      map.getCanvas().style.cursor = geo ? 'crosshair' : ''
+      const k = sourceKind()
+      document.querySelector('#query-input').placeholder =
+        k === 'geo' ? 'lat, lon  ·  or city  ·  or click the map'
+        : k === 'geoclip' ? 'city  ·  or click the map (snaps to nearest city)'
+        : 'city / free text  ·  or click the map (snaps to nearest city)'
+      // click works in every mode now (geo = exact coord; others = nearest city)
+      map.getCanvas().style.cursor = 'crosshair'
     }
     sourceSelect.addEventListener('change', () => { applySourceUi(); loadIndex(activeIndexFile()) })
     datasetSelect.addEventListener('change', () => loadDataset(datasetSelect.value))
 
-    // Click the map/globe to traverse from that point (geographic source only).
-    // maplibre gives real lng/lat from e.lngLat on both mercator and globe.
-    map.on('click', (e) => {
-      if (sourceKind() !== 'geo' || !feder) {
-        if (sourceKind() !== 'geo') setStatus('Switch Source to "Geographic" to search by map click.', true)
-        return
+    // Nearest indexed city to a (lat,lon) by great-circle distance.
+    const nearestCityId = (lat, lon) => {
+      let best = -1, bestKm = Infinity
+      for (let i = 0; i < geoCoords.length; i++) {
+        const g = geoCoords[i]
+        if (!g) continue
+        const km = haversineKm([lon, lat], [g.lon, g.lat])
+        if (km < bestKm) { bestKm = km; best = i }
       }
-      runByLatLon(e.lngLat.lat, e.lngLat.lng)
+      return best >= 0 ? { id: best, km: bestKm } : null
+    }
+
+    // Click the map/globe to traverse from that point. maplibre gives real
+    // lng/lat from e.lngLat on both mercator and globe.
+    //   geo source     -> search the exact clicked coordinate.
+    //   embed/geoclip  -> snap to the nearest indexed city and query that
+    //                     (those spaces can't embed an arbitrary coordinate).
+    map.on('click', (e) => {
+      if (!feder) return
+      const { lat, lng } = e.lngLat
+      if (sourceKind() === 'geo') { runByLatLon(lat, lng); return }
+      const hit = nearestCityId(lat, lng)
+      if (!hit) { setStatus('No indexed city near that point.', true); return }
+      setStatus(`Nearest city ${Math.round(hit.km)} km away — querying "${mediaUrls[hit.id]}"…`)
+      runByTargetId(hit.id)
     })
 
     document.querySelector('#run-btn').addEventListener('click', runQuery)
@@ -558,7 +585,7 @@
         const feats = map.queryRenderedFeatures(e.point, { layers: ['head', 'hubs', 'visited', 'all-cities'] })
         if (!feats.length) {
           hoverPopup.remove()
-          map.getCanvas().style.cursor = sourceKind() === 'geo' ? 'crosshair' : ''
+          map.getCanvas().style.cursor = 'crosshair'
           return
         }
         const f = feats[0], id = f.properties.id, lvl = f.properties.level

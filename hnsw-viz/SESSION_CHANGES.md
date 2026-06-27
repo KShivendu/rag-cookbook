@@ -288,3 +288,22 @@ This file captures what was changed in recent agent sessions so you don't have t
   backdrop toggle and the traversal animation (`circle-sort-key` puts L3 on
   top; hover hit-tests hubs too). Rebuilt per index in `rebuildAllCities`.
 
+## Session update (latest - GeoCLIP source + click-to-query)
+
+- Added a **third Source: GeoCLIP (learned location)**. GeoCLIP's location
+  encoder maps `(lat,lon)` -> 512-d in a CLIP-aligned "what a place looks like"
+  space (neighbors group by terrain/biome, not pure proximity or name).
+  - Embedded on Modal (CPU; tiny MLP) via `modal_embed_index.py --mode geoclip`,
+    normalized, persisted to the `hnsw-emb` Volume.
+  - Indexes built locally (`build_index_from_npy.py`): `hnsw_index_geoclip_{8000,50000}.bin`
+    (512-d). `DATASETS[ds].geoclip` in the viz; Source dropdown entry added.
+  - GeoCLIP queries: indexed city / random / click-snap (no free-text/coords —
+    would need a GeoCLIP server).
+- **Click-to-query in all modes**: geo -> exact clicked coord; embed/geoclip ->
+  snap to nearest indexed city by great-circle distance (`nearestCityId`) and
+  query that city's stored (full-location) vector. Crosshair cursor everywhere.
+- **Bug fixed**: the on-disk `hnsw_index_cities_geonames_50000.bin` was corrupt
+  (interrupted write) -> garbage neighbors. The npy was fine; rebuilt from
+  `emb_50000.npy` and integrity-checked. Lesson: after `build_index_from_npy.py`,
+  verify a self-query returns the city itself at dist 0.
+
