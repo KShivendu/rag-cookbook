@@ -88,7 +88,7 @@
         </table>
         <div id="legend">
           <div><span class="sw" style="background:#A7B0C0"></span>visited city</div>
-          <div><span class="sw" style="background:#FFC247"></span>greedy best-path</div>
+          <div id="legend-levels"></div>
           <div><span class="sw" style="background:#FFFFFF"></span>query target</div>
           <div><span class="sw" style="background:#F36E4B"></span>top-K result</div>
         </div>
@@ -113,6 +113,11 @@
       statusEl.textContent = msg
       statusEl.classList.toggle('error', !!isError)
     }
+
+    // Per-level path colors, indexed by HNSW level (0 = base). Distinct from
+    // the visited-grey, target-white and top-K-orange markers.
+    const LEVEL_COLORS = ['#FFE066', '#56CFE1', '#9D4EDD', '#52B788', '#F72585', '#4895EF']
+    const levelColor = (level) => LEVEL_COLORS[((level % LEVEL_COLORS.length) + LEVEL_COLORS.length) % LEVEL_COLORS.length]
 
     // ---- geometry helpers --------------------------------------------------
     const lonlat = (id) => {
@@ -211,13 +216,14 @@
 
     // Extract the greedy best-path: entry node + each node where best improved.
     const buildGreedyPath = (searchRecords, events) => {
+      const totalLevels = searchRecords?.searchRecords?.length ?? 1
       const entryId = searchRecords?.searchRecords?.[0]?.[0]?.[0]
-      const nodes = []   // { id, eventIndex }
+      const nodes = []   // { id, eventIndex, level }
       const seen = new Set()
-      if (entryId != null) { nodes.push({ id: String(entryId), eventIndex: 0 }); seen.add(String(entryId)) }
+      if (entryId != null) { nodes.push({ id: String(entryId), eventIndex: 0, level: totalLevels - 1 }); seen.add(String(entryId)) }
       events.forEach((e, i) => {
         if (e.eventType === 'update_best' && !seen.has(e.targetId)) {
-          nodes.push({ id: e.targetId, eventIndex: i }); seen.add(e.targetId)
+          nodes.push({ id: e.targetId, eventIndex: i, level: e.level }); seen.add(e.targetId)
         }
       })
       return nodes.filter(n => lonlat(n.id) != null)
@@ -284,31 +290,36 @@
 
       // greedy path: completed segments + one in-progress segment
       const revealed = greedy.filter(g => g.eventIndex <= eventIdx)
+      // Each segment is colored by the level of the node it arrives at (i.e.
+      // the level where that best-improvement was found).
       const segs = []
       for (let i = 0; i < revealed.length - 1; i++)
-        segs.push({ a: lonlat(revealed[i].id), b: lonlat(revealed[i + 1].id), frac: 1, key: i })
+        segs.push({ a: lonlat(revealed[i].id), b: lonlat(revealed[i + 1].id), frac: 1, level: revealed[i + 1].level, key: i })
       // in-progress segment toward the next greedy node
       const next = greedy[revealed.length]
       if (revealed.length > 0 && next) {
         const prev = revealed[revealed.length - 1]
         const span = Math.max(1, next.eventIndex - prev.eventIndex)
         const f = easeInOut(Math.max(0, Math.min(1, (eventIdx - prev.eventIndex) / span)))
-        if (f > 0) segs.push({ a: lonlat(prev.id), b: lonlat(next.id), frac: f, key: revealed.length - 1 + 0.5 })
+        if (f > 0) segs.push({ a: lonlat(prev.id), b: lonlat(next.id), frac: f, level: next.level, key: revealed.length - 1 + 0.5 })
       }
       gArcs.selectAll('path').data(segs, d => d.key).join(
-        enter => enter.append('path').attr('fill', 'none').attr('stroke', '#FFC247')
-          .attr('stroke-width', 1.6).attr('stroke-linecap', 'round')
+        enter => enter.append('path').attr('fill', 'none')
+          .attr('stroke', d => levelColor(d.level))
+          .attr('stroke-width', 1.8).attr('stroke-linecap', 'round')
           .attr('vector-effect', 'non-scaling-stroke')
+          .attr('stroke-opacity', d => d.frac < 1 ? 0.95 : 0.8)
           .attr('d', d => arcPath(d.a, d.b, d.frac)),
-        update => update.attr('stroke-opacity', d => d.frac < 1 ? 0.9 : 0.7)
+        update => update.attr('stroke', d => levelColor(d.level))
+          .attr('stroke-opacity', d => d.frac < 1 ? 0.95 : 0.8)
           .attr('d', d => arcPath(d.a, d.b, d.frac)),
         exit => exit.remove())
 
       // markers: target, current best head, top-k (top-k only near the end)
       const markers = []
       if (targetId != null && lonlat(targetId)) markers.push({ id: targetId, kind: 'target', r: 4, fill: '#FFFFFF' })
-      const head = revealed.length ? revealed[revealed.length - 1].id : null
-      if (head && lonlat(head)) markers.push({ id: head, kind: 'head', r: 3.2, fill: '#FFC247' })
+      const headNode = revealed.length ? revealed[revealed.length - 1] : null
+      if (headNode && lonlat(headNode.id)) markers.push({ id: headNode.id, kind: 'head', r: 3.4, fill: levelColor(headNode.level) })
       if (progress >= 0.999)
         topk.forEach((t, i) => { if (lonlat(t.id)) markers.push({ id: t.id, kind: 'topk', r: 3, fill: '#F36E4B', rank: i + 1 }) })
 
@@ -336,7 +347,15 @@
       scrub.value = String(Math.round(progress * 1000))
     }
 
+    const renderLevelLegend = () => {
+      const el = document.querySelector('#legend-levels')
+      const levels = Array.from(new Set(trace.greedy.map(n => n.level))).sort((a, b) => b - a)
+      el.innerHTML = levels.map(l =>
+        `<div><span class="sw" style="background:${levelColor(l)}"></span>L${l} best-path</div>`).join('')
+    }
+
     const renderTopkPanel = () => {
+      renderLevelLegend()
       const body = document.querySelector('#topk-body')
       const tgt = trace.targetId != null ? lonlat(trace.targetId) : null
       document.querySelector('#topk-ctx').textContent = `Query: ${trace.queryLabel}`
