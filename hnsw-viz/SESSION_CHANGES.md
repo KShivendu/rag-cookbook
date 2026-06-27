@@ -264,10 +264,19 @@ This file captures what was changed in recent agent sessions so you don't have t
     `cities_geonames_50000.{js,json,geo.json,meta.json}` (50k rows, 245
     countries, ~35% ambiguous names).
   - geo index: `build_hnsw_geo.py` -> `hnsw_index_geo_50000.bin`.
-  - embedding index: `build_hnsw_mixedbread.py --input cities_geonames_50000.json`
-    -> `hnsw_index_cities_geonames_50000.bin` (mxbai, dim 1024).
-    Note: build the embed index from the `.json` (the `.js` regex parser trips
-    on city names containing `]`).
+  - embedding index (50k): generated on **Modal GPU** (the local CPU build is
+    ~30 min and dies on session teardown). `modal_embed_index.py` embeds on an
+    A10G with torch + sentence-transformers `mixedbread-ai/mxbai-embed-large-v1`
+    (`normalize_embeddings=True`, matches fastembed's CLS+norm), persists
+    `emb_50000.npy` to a Modal Volume (`hnsw-emb`). 50k embedded in ~13s.
+    Then `modal volume get hnsw-emb emb_50000.npy .` and
+    `build_index_from_npy.py emb_50000.npy hnsw_index_cities_geonames_50000.bin`
+    (local hnswlib, M=16, efc=32). Layers: L0:50000 L1:3043 L2:168 L3:9.
+    Modal notes: don't build hnswlib on the GPU image (compiler trips); don't
+    use fastembed-gpu/onnxruntime-gpu (CUDA-version mismatch) — torch wheels
+    bundle their own CUDA. Run `--detach` so a session drop can't kill it.
+  - (legacy local path still exists: `build_hnsw_mixedbread.py --input <.json>`,
+    CPU; the `.js` regex parser trips on city names containing `]`, so use `.json`.)
 - `map_viz_gl.html`: added a **Dataset** dropdown (Geonames 50k default, 8k
   kept). Words/geoCoords are imported dynamically per dataset; the index is
   `DATASETS[dataset][embed|geo]`. Missing indexes (e.g. still building) are
