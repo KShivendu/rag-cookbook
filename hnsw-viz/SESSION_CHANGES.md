@@ -1,0 +1,195 @@
+# Session Changes (hnsw-viz)
+
+This file captures what was changed in recent agent sessions so you don't have to reconstruct history from memory.
+
+## Important clarification
+
+- The large bundled library file `vendor/feder-local.js` was updated by copying a fresh local build from `../feder/dist/index.js` (not edited manually).
+- A copy of that bundle was made into `feder-fork/dist/feder-local.js` as a baseline snapshot.
+- Most behavior changes were implemented in `index_server.html` (app wrapper/UI layer), and later a small Feder TS change was also made (`onSearchProgress` hook) and rebuilt.
+
+## Files added
+
+- `prepare_coco_sentences_2017.py`
+  - Builds a clean 5k sentence set from COCO-style captions JSON.
+  - Writes:
+    - `sentences_coco_2017_5k.json`
+    - `sentences_coco_2017_5k.js`
+    - `sentences_coco_2017_5k.meta.json`
+
+- `embed_server.py`
+  - Tiny local HTTP server for query-time embedding generation.
+  - Endpoints:
+    - `GET /health`
+    - `POST /embed`
+
+- `dataset_scripts/`
+  - `download_coco2017_annotations_direct.py`
+  - `download_coco2017_captions_hf.py`
+  - `README.md`
+
+- `feder-fork/` (nested git repo)
+  - `.gitignore`
+  - `README.md`
+  - `scripts/sync-to-hnsw-viz.sh`
+  - `dist/feder-local.js` (copied snapshot of current bundle)
+
+## Main file updated
+
+- `index_server.html`
+  - Switched default dataset/index to COCO 2017 5k sentence assets:
+    - `sentences_coco_2017_5k.js`
+    - `hnsw_index_coco_2017_5k.bin`
+  - Renamed UI wording from words-focused to query/results-focused.
+  - Added embedding server controls and free-text query mode:
+    - If server connected: arbitrary query embedding + vector search.
+    - If server unavailable: indexed-only behavior remains.
+  - Added mouse camera controls:
+    - wheel zoom at cursor
+    - click-drag panning (hand tool style)
+    - reset camera on "Reset Zoom"
+  - Existing button zoom remains available.
+
+## Generated assets
+
+- `annotations/captions_train2017.json`
+- `sentences_coco_2017_5k.json`
+- `sentences_coco_2017_5k.js`
+- `sentences_coco_2017_5k.meta.json`
+- `hnsw_index_coco_2017_5k.bin`
+
+## Runtime note
+
+- Embedding server was started on:
+  - `http://127.0.0.1:8765`
+
+## Session update (latest)
+
+- `feder` library was changed in TS source and rebuilt locally:
+  - `../feder/federjs/Types/visData/visDataHnswDefault.ts`
+    - added `THnswSearchProgress`
+    - added optional `onSearchProgress` callback in HNSW view params
+  - `../feder/federjs/FederView/hnswView/HnswSearchView/index.ts`
+    - emits timer progress (`t`, `p`, `duration`) through `onSearchProgress`
+  - rebuilt artifact: `../feder/dist/index.js`
+- `hnsw-viz` now uses local feder build:
+  - `vendor/feder-local.js` copied from `../feder/dist/index.js`
+  - `index_server.html` imports `./vendor/feder-local.js` (not unpkg)
+- UI/features in `index_server.html`:
+  - start-word picker + autocomplete from `words.js`
+  - random start on load
+  - zoom controls and full-viewport sizing fixes
+  - Top-K side panel that updates during traversal using feder progress callback
+- word list split:
+  - `words.js` now exports:
+    - `export const mediaUrls = [...]`
+    - `export default mediaUrls`
+- local index generation utility added:
+  - `build_hnsw_mixedbread.py`
+  - supports local FastEmbed model (`mixedbread-ai/mxbai-embed-large-v1`) + HNSW build
+  - supports input sources: `words.js`, `.txt`, `.csv`, `.json`
+
+## Session update (latest - UMAP + dataset upgrades)
+
+- Feder TS source updates (rebuilt into `../feder/dist/index.js`, then copied to `vendor/feder-local.js`):
+  - `../feder/federjs/Types/searchRecords/searchRecordsHnsw.ts`
+    - added `visitedVectors` and `targetVector` to HNSW search records.
+  - `../feder/federjs/FederIndex/searchHandler/hnswSearch/index.ts`
+    - returns visited vectors + query target vector with search records.
+  - `../feder/federjs/Types/visData/visDataHnswDefault.ts`
+    - added HNSW layout options: `projectMethod`, `projectParams`.
+  - `../feder/federjs/FederLayout/visDataHandler/hnsw/defaultLayoutParamsHnsw.ts`
+    - added projection defaults (force fallback, seeded UMAP params).
+  - `../feder/federjs/FederLayout/visDataHandler/hnsw/search/index.ts`
+    - added optional UMAP projection path for HNSW search layout.
+    - fixed target-node projection alignment for UMAP (white target now mapped in same projected space).
+    - force-layout fallback retained for reliability.
+  - `../feder/federjs/FederView/hnswView/HnswSearchView/updateStaticPanel.ts`
+    - redesigned stats panel with richer per-level traversal diagnostics:
+      - entry -> best node
+      - node/link coverage + percentages
+      - distance avg/range
+      - node-role and edge-type mixes
+      - corrected `ef_construction` label typo.
+  - `../feder/federjs/FederView/hnswView/defaultViewParamsHnsw.ts`
+    - minor visual tuning (panel width, layer/link/node styling tweaks).
+
+- `index_server.html` updates:
+  - added index file picker + highlighted selected filename badge.
+  - added projection dropdown (`UMAP` / `Force`) and live rerun on switch.
+  - added index-aware vocabulary guard:
+    - start-word autocomplete is now derived from currently loaded index size.
+    - out-of-range words show clear status instead of crashing.
+  - current defaults switched to kids/common dataset:
+    - words: `words_kids_common_5k.js`
+    - index: `hnsw_index_kids_common_5k.bin`
+
+- New generated datasets/artifacts:
+  - `popular_words_focus.json`
+  - `words_popular_3k.js`
+  - `hnsw_index_popular_3k.bin`
+  - `kids_common_words_5k.json`
+  - `words_kids_common_5k.js`
+  - `hnsw_index_kids_common_5k.bin`
+
+- Notes:
+  - 3k build (`hnsw_index_popular_3k.bin`) succeeded using local cache (`--cache-dir ./fastembed_cache`).
+  - 5k build (`hnsw_index_kids_common_5k.bin`) succeeded; `dog/cat/house` queries verified in UI.
+
+## Session update (latest - Top-K + hop distance tooltip)
+
+- Feder library files were **not** changed in this session:
+  - no edits to `vendor/feder-local.js`
+  - no edits to feder TS source files
+- `index_server.html` updates:
+  - fixed Top-K panel values showing `-1` by ignoring invalid placeholder distances in progressive trace records.
+  - made Top-K score rendering defensive (`dis`/`distance`/`score` fallback, `n/a` for missing).
+  - added hover tooltip for hop edges in HNSW search view.
+  - tooltip now shows both:
+    - `l2`: Euclidean distance computed from original vectors (`visitedVectors`)
+    - `2d`: projected on-canvas distance between the rendered hop endpoints
+  - added nearest-visible-edge detection so tooltip appears only when cursor is near a rendered hop.
+- Verification artifacts captured:
+  - `hnsw-viz-topk-fixed-1.png`
+  - `hnsw-viz-topk-fixed-2.png`
+  - `hnsw-viz-hop-distance-tooltip.png`
+  - `hnsw-viz-hop-tooltip-l2-and-2d.png`
+
+## Session update (latest - index-matched labels + all-layer-points overlay)
+
+- `index_server.html`:
+  - file picker now loads the words/labels module that matches the selected
+    `.bin` (derived as `words_<key>.js` / `sentences_<key>.js`, explicit map for
+    known datasets) instead of always using `words_cities_geonames_8000.js`;
+    warns in the status bar when no matching list is found.
+  - added a **"Show all layer points"** toggle: projects and draws every node
+    present on layers L1+ (not just traversed nodes) as a faint background
+    overlay. UMAP projection only. Wired via `setSearchParams({ includeAllLevelNodes })`.
+    Background nodes are slate-grey (`#A7B0C0`) and are hoverable/clickable
+    (label tooltip) like traversal nodes.
+  - **cache fix**: the feder bundle is now loaded via a cache-busting dynamic
+    import (`import('./vendor/feder-local.js?ts=' + Date.now())`) so a rebuilt
+    bundle is always picked up. Serve the dir with the no-cache static server
+    (`scratchpad/nocache_server.py`) during development.
+
+- Feder TS source changed and rebuilt (`npm run build` → `dist/index.js` → copied to `vendor/feder-local.js`):
+  - `Types/index.ts`: `TSearchParams.includeAllLevelNodes`.
+  - `Types/searchRecords/searchRecordsHnsw.ts`: `TSearchRecordsHnsw.levelNodes`.
+  - `Types/visData/visDataHnswDefault.ts`: `TVisDataHnswNode.isBackground`,
+    `TVisDataHnswSearchView.backgroundNodesLevels`, and
+    `backgroundNode{Fill,Opacity,R}` view params.
+  - `FederIndex/searchHandler/hnswSearch/index.ts`: emits `levelNodes` (per-level
+    full membership via `linkLists_levels[i].length`) when `includeAllLevelNodes`.
+  - `FederLayout/visDataHandler/hnsw/search/index.ts`: projects visited + all
+    level-node vectors together (same UMAP space); builds `backgroundNodesLevels`
+    (excludes L0 and already-drawn traversal nodes).
+  - `FederView/hnswView/HnswSearchView/renderBackgroundNodes.ts` (new) + hooked
+    into `transitionSearchView.ts` (drawn behind links/traversal nodes); stored in
+    `HnswSearchView`. `mouse2node` (in `HnswSearchView/index.ts`) now hit-tests
+    background nodes too so they are hoverable/clickable.
+  - `FederView/hnswView/defaultViewParamsHnsw.ts`: background-node style defaults.
+
+- Verification artifacts:
+  - `hnsw-viz-run-check.png` (default view)
+  - `.playwright-mcp/all-points-on.png` (overlay enabled)
+

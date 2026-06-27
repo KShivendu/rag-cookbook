@@ -30,6 +30,10 @@
       <input id="advanced-mode-toggle" type="checkbox" />
       Advanced mode
     </label>
+    <label for="all-points-toggle" style="display: inline-flex; align-items: center; gap: 6px;" title="Project and draw every node on layers L1+ (not just the traversed ones). UMAP projection only.">
+      <input id="all-points-toggle" type="checkbox" />
+      Show all layer points
+    </label>
     <button id="left-panel-toggle-btn" style="padding: 6px 10px; cursor: pointer">Show left details</button>
     <button id="zoom-out-btn" style="padding: 6px 10px; cursor: pointer">-</button>
     <button id="zoom-in-btn" style="padding: 6px 10px; cursor: pointer">+</button>
@@ -95,7 +99,9 @@
 <script type="module">
 
 
-import { Feder } from "./vendor/feder-local.js"
+// Cache-bust the local feder bundle so a fresh build is always loaded during
+// development (the browser otherwise serves a stale cached module).
+const { Feder } = await import(`./vendor/feder-local.js?ts=${Date.now()}`)
 import * as wordsModule from "./words_cities_geonames_8000.js"
 // console.log(Feder)
 
@@ -171,6 +177,7 @@ const startWordBtn = document.querySelector('#start-word-btn')
 const randomWordBtn = document.querySelector('#random-word-btn')
 const projectMethodSelect = document.querySelector('#project-method-select')
 const advancedModeToggle = document.querySelector('#advanced-mode-toggle')
+const allPointsToggle = document.querySelector('#all-points-toggle')
 const leftPanelToggleBtn = document.querySelector('#left-panel-toggle-btn')
 const zoomOutBtn = document.querySelector('#zoom-out-btn')
 const zoomInBtn = document.querySelector('#zoom-in-btn')
@@ -227,6 +234,7 @@ const FRONTIER_WORDS = 10
 let topKAnimationToken = 0
 let isAdvancedMode = false
 let isLeftPanelCollapsed = true
+let showAllLayerPoints = false
 let topKContextLabel = ''
 let topKFinalResults = []
 let topKFrameRanks = []
@@ -335,7 +343,7 @@ const createFeder = (filePath) => {
       onSearchProgress: ({ p }) => renderTraceAtProgress(p),
     }
   })
-  instance.setSearchParams({'k': 10, 'ef': 8})
+  instance.setSearchParams({'k': 10, 'ef': 8, includeAllLevelNodes: showAllLayerPoints})
   return instance
 }
 
@@ -1040,6 +1048,20 @@ embedServerConnectBtn.addEventListener('click', async () => {
 projectMethodSelect.addEventListener('change', async () => {
   selectedProjectMethod = projectMethodSelect.value
   await rerunCurrentWithNewProjection()
+})
+allPointsToggle.addEventListener('change', async () => {
+  showAllLayerPoints = !!allPointsToggle.checked
+  // Re-init feder so the new searchParams (includeAllLevelNodes) take effect,
+  // then rerun the current query.
+  await rerunCurrentWithNewProjection()
+  if (showAllLayerPoints) {
+    setStatus(
+      selectedProjectMethod === 'umap'
+        ? 'Showing all layer points (L1+).'
+        : 'All-layer points are only projected in UMAP mode.',
+      selectedProjectMethod !== 'umap'
+    )
+  }
 })
 advancedModeToggle.addEventListener('change', () => {
   isAdvancedMode = !!advancedModeToggle.checked
