@@ -207,7 +207,27 @@ This file captures what was changed in recent agent sessions so you don't have t
   - Free-text queries via the embed server (port 8766); city queries by
     name/random use the real lat/lon from `geoCoords`.
   - Self-stopping rAF loop (idles when paused).
+  - greedy arcs colored per HNSW level (L0..L3) with a matching legend.
 - Vendored offline assets in `vendor/`: `d3.v7.min.js`,
   `topojson-client.min.js`, `countries-110m.json` (world-atlas).
-- Verification: `.playwright-mcp/map-viz-final.png`.
+- Verification: `.playwright-mcp/map-viz-final.png`, `.playwright-mcp/map-viz-levels.png`.
+
+## Session update (latest - maplibre globe/flat variant)
+
+- New `map_viz_gl.html`: same traversal viz built fully on **maplibre-gl@5**
+  (modeled on axiom-labs `token_map.html`).
+  - minimal style (no external tiles): ocean background + country fill/line
+    from local `countries-110m.json` (via topojson-client). Real lng/lat, so
+    `geoCoords` map natively.
+  - **2D/3D toggle**: `map.setProjection({type:'mercator'|'globe'})` — flat map
+    or spinnable Earth; same great-circle arc geometry renders on both.
+  - traversal as maplibre GeoJSON sources/layers: visited circles, per-level
+    colored arc lines (`line-color: ['get','color']`), head circle; query
+    target + Top-K as DOM markers. Reuses the same search/trace/greedy logic.
+  - great-circle arcs computed via spherical slerp with longitude unwrap for
+    clean antimeridian crossings (renderWorldCopies handles the wrap).
+- Vendored: `vendor/maplibre-gl.js`, `vendor/maplibre-gl.css` (v5).
+- Note: maplibre globe keeps a render loop, so headless screenshots need the
+  camera to settle first.
+- Verification: `.playwright-mcp/map-gl-flat.png`, `.playwright-mcp/map-gl-globe.png`.
 
