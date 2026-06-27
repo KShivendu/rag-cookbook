@@ -331,3 +331,24 @@ This file captures what was changed in recent agent sessions so you don't have t
   served from browser cache on refresh (transferSize 0). Run it with
   `python serve.py 8000 0.0.0.0` (binds 0.0.0.0 for tailnet).
 
+## Session update (latest - IVF visualization)
+
+- New **`map_viz_ivf.html`**: IVF (inverted-file) viz on the same globe/datasets,
+  a counterpart to the HNSW page (linked both ways: "IVF →" / "← HNSW").
+  - Index: **faiss `IndexIVFFlat`** built by `build_faiss_ivf.py` over the SAME
+    vectors (geo 3D-sphere, mxbai; geoclip later). `nlist=round(sqrt(N))`
+    (8k=89, 50k=224). Output `ivf_<source>_<n>.faiss`.
+  - Engine: **feder parses + searches faiss** (`source:'faiss'`); no new engine.
+    Static cluster coloring read from the parsed structure
+    (`index.invlists` -> per-city cell, `index.childIndex.vectors` -> centroids);
+    query via `getSearchRecords(target,{nprobe,k})` ->
+    `{coarseSearchRecords, nprobeClusterIds, fineSearchRecords, topKVectorIds}`.
+  - Viz: every city colored by its **cell** (golden-angle hue). Geo source ->
+    contiguous Voronoi regions + centroid markers; embedding -> scattered
+    semantic cells. Query animates **coarse -> fine**: probe the nprobe nearest
+    cells (highlight, with query->centroid lines on geo), scan their candidates,
+    then top-K. nprobe slider re-runs. Reuses globe, datasets, click-to-query,
+    download progress bar, mobile collapse.
+- Note: only hnswlib lacks IVF; faiss provides it and feder already supports it.
+- Large mxbai `.faiss` stay local; small geo `.faiss` + scripts tracked.
+

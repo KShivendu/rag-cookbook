@@ -59,6 +59,8 @@
     /* collapsible panel (mobile): toggle hidden on desktop */
     #panel-toggle { display: none; width: 100%; background: none; border: 0; cursor: pointer;
       color: #9fc7ff; font-size: 12px; font-weight: 600; padding: 2px 0 8px; text-align: center; }
+    #controls a.navlink { font-size: 12px; color: #7fa8e0; text-decoration: none;
+      border: 1px solid #2a3f6b; padding: 6px 10px; border-radius: 6px; }
 
     /* Mobile / small screens (LinkedIn is mostly viewed on phones): keep the
        globe the hero, shrink the chrome, make the panel a compact bottom sheet. */
@@ -94,6 +96,7 @@
 <body>
   <div id="app">
     <div id="controls">
+      <a class="navlink" href="./map_viz_ivf.html">IVF →</a>
       <label>Dataset:
         <select id="dataset-select" style="background:#0c1326;border:1px solid #23335c;color:#e7f0ff;padding:6px 8px;border-radius:6px;">
           <option value="8000" selected>Geonames 8k</option>
