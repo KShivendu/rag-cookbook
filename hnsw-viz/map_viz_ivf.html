@@ -481,7 +481,7 @@
         const f = map.queryRenderedFeatures(e.point, { layers: ['active', 'cities'] })[0]
         if (!f) { hov.remove(); map.getCanvas().style.cursor = 'crosshair'; return }
         map.getCanvas().style.cursor = 'pointer'
-        hov.setLngLat(e.lngLat).setHTML(`<b>${mediaUrls[f.properties.id] || '#' + f.properties.id}</b><br>cell <span class="cell">#${f.properties.c}</span>`).addTo(map)
+        hov.setLngLat(e.lngLat).setHTML(`<b>${mediaUrls[f.properties.id] || '#' + f.properties.id}</b><br>cluster <span class="cell">#${f.properties.c}</span>`).addTo(map)
       })
 
       applySourceUi()
