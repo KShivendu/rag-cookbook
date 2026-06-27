@@ -193,3 +193,21 @@ This file captures what was changed in recent agent sessions so you don't have t
   - `hnsw-viz-run-check.png` (default view)
   - `.playwright-mcp/all-points-on.png` (overlay enabled)
 
+## Session update (latest - world-map traversal viz)
+
+- New standalone page `map_viz.html` (geonames 8k only): animates the HNSW
+  search trajectory on a 2D world map.
+  - Search via feder index only (`new Feder({source:'hnswlib'})` →
+    `federIndex.getSearchRecords`); reuses the `buildSearchStepEvents` trace.
+  - Greedy best-path (entry + each `update_best`) drawn as animated great-circle
+    arcs (`d3.geoInterpolate`, antimeridian handled by `geoPath`); faint
+    dataset backdrop (all 8k cities) + visited highlights + query-target marker
+    + Top-K stars. Shows how semantic neighbors converge geographically.
+  - d3.geoEquirectangular + pan/zoom; play/pause/scrub/speed controls.
+  - Free-text queries via the embed server (port 8766); city queries by
+    name/random use the real lat/lon from `geoCoords`.
+  - Self-stopping rAF loop (idles when paused).
+- Vendored offline assets in `vendor/`: `d3.v7.min.js`,
+  `topojson-client.min.js`, `countries-110m.json` (world-atlas).
+- Verification: `.playwright-mcp/map-viz-final.png`.
+
