@@ -323,4 +323,11 @@ This file captures what was changed in recent agent sessions so you don't have t
   resort" -> Cayman/Aruba/Panama beach places.
 - **Mobile panel collapses by default** with a "tap to expand" hint (a slim
   bottom bar); tap toggles. Desktop unchanged (always open, toggle hidden).
+- **Caching fix (`serve.py`)**: the old dev server sent `no-store` on
+  everything, so every refresh re-downloaded the whole index (33MB / 203MB).
+  New `serve.py` caches assets (`.bin/.npy/.js/.json/.css/vendor`,
+  `max-age=86400`) and only `no-store`s `*.html` (so edits still show). The
+  feder bundle stays fresh via its `?ts=` cache-buster. Verified: index now
+  served from browser cache on refresh (transferSize 0). Run it with
+  `python serve.py 8000 0.0.0.0` (binds 0.0.0.0 for tailnet).
 
