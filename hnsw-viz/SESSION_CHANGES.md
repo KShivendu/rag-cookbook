@@ -246,3 +246,13 @@ This file captures what was changed in recent agent sessions so you don't have t
 - Verification: `.playwright-mcp/map-gl-geo-source.png` — geo source returns
   truly nearby cities (Top-K within a few hundred km).
 
+## Session update (latest - lat/lon + click + hover)
+
+- `map_viz_gl.html`: in geographic mode you can search from an arbitrary point
+  by typing "lat, lon" or clicking the map/globe (`e.lngLat` works on both
+  projections); the clicked point becomes the query target.
+- hover any city dot to see a tooltip with its name + top HNSW level (in the
+  active index). Backed by a new feder API `federIndex.getHnswNodeLevels()`
+  (label -> top level from `linkLists_levels`), rebuilt into the bundle.
+  City point features (backdrop/visited/head) carry `id` + `level`.
+

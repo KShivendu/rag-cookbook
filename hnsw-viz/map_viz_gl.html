@@ -44,6 +44,11 @@
     #scrub { width: 200px; }
     #step-readout { font-size: 12px; color: #cfe0ff; }
     #step-readout .why { color: #8aa0c6; }
+    .maplibregl-popup.hov-popup .maplibregl-popup-content { background: #0c1326; color: #e7f0ff;
+      border: 1px solid #2d65ff; border-radius: 6px; font-size: 12px; padding: 6px 9px; line-height: 1.5;
+      box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+    .maplibregl-popup.hov-popup .maplibregl-popup-tip { display: none; }
+    .maplibregl-popup.hov-popup .lvl { color: #9fc7ff; font-weight: 700; }
   </style>
 </head>
 <body>
@@ -137,6 +142,14 @@
       const la = lat * Math.PI / 180, lo = lon * Math.PI / 180
       return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)]
     }
+
+    // node id -> top HNSW level for the active index (set on each index load).
+    let nodeLevels = null
+    const topLevelOf = (id) => (nodeLevels ? (nodeLevels[`${id}`] ?? 0) : 0)
+    // GeoJSON point for a city carrying id + top level (for hover lookups).
+    const cityFeature = (id) => ({ type: 'Feature',
+      geometry: { type: 'Point', coordinates: lonlat(id) },
+      properties: { id, level: topLevelOf(id) } })
 
     // Great-circle arc as [lng,lat] points, longitudes unwrapped for clean
     // antimeridian crossings (renderWorldCopies handles the wrap).
@@ -243,8 +256,7 @@
       const eventIdx = Math.min(total - 1, Math.floor(progress * total))
 
       // visited dots
-      const vfeats = visited.filter(v => v.eventIndex <= eventIdx)
-        .map(v => ({ type: 'Feature', geometry: { type: 'Point', coordinates: lonlat(v.id) }, properties: {} }))
+      const vfeats = visited.filter(v => v.eventIndex <= eventIdx).map(v => cityFeature(v.id))
       map.getSource('visited').setData(fc(vfeats))
 
       // greedy arcs (completed segments + one in-progress)
@@ -267,7 +279,7 @@
 
       // head marker
       const hfeat = headNode ? [{ type: 'Feature', geometry: { type: 'Point', coordinates: lonlat(headNode.id) },
-        properties: { color: levelColor(headNode.level) } }] : []
+        properties: { color: levelColor(headNode.level), id: +headNode.id, level: topLevelOf(headNode.id) } }] : []
       map.getSource('head').setData(fc(hfeat))
 
       // top-k DOM markers only at the end
@@ -334,10 +346,17 @@
 
     // (Re)load an index file as the active search source, then replay the last
     // query against it (so switching Embedding<->Geographic shows the contrast).
+    const rebuildAllCities = () => {
+      if (!map.getSource('all-cities')) return
+      map.getSource('all-cities').setData(fc(
+        geoCoords.map((g, i) => g ? cityFeature(i) : null).filter(Boolean)))
+    }
     const loadIndex = async (file) => {
       setStatus(`Loading source "${file}"…`)
       feder = new Feder({ filePath: file, source: 'hnswlib' })
       await feder.initFederPromise
+      nodeLevels = await feder.federIndex.getHnswNodeLevels()
+      rebuildAllCities()
       if (lastRun?.type === 'id') await runByTargetId(lastRun.id)
       else if (lastRun?.type === 'latlon' && sourceKind() === 'geo') await runByLatLon(lastRun.lat, lastRun.lon)
       else if (lastRun?.type === 'vector' && sourceKind() === 'embed') await runByVector(lastRun.vector, lastRun.label)
@@ -453,9 +472,8 @@
       map.addLayer({ id: 'country-fill', type: 'fill', source: 'countries', paint: { 'fill-color': '#0e1830', 'fill-opacity': 1 } })
       map.addLayer({ id: 'country-line', type: 'line', source: 'countries', paint: { 'line-color': '#243a63', 'line-width': 0.5 } })
 
-      // dataset backdrop (all 8k cities)
-      map.addSource('all-cities', { type: 'geojson', data: fc(
-        geoCoords.map((g) => g ? ({ type: 'Feature', geometry: { type: 'Point', coordinates: [g.lon, g.lat] }, properties: {} }) : null).filter(Boolean)) })
+      // dataset backdrop (all 8k cities) — populated with levels in loadIndex
+      map.addSource('all-cities', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'all-cities', type: 'circle', source: 'all-cities',
         paint: { 'circle-radius': 1.4, 'circle-color': '#33507f', 'circle-opacity': 0.5 } })
 
@@ -470,6 +488,22 @@
       map.addSource('head', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'head', type: 'circle', source: 'head',
         paint: { 'circle-radius': 4.5, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#05070f', 'circle-stroke-width': 1 } })
+
+      // hover tooltip: city label + its top HNSW level (in the active index)
+      const hoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'hov-popup' })
+      map.on('mousemove', (e) => {
+        const feats = map.queryRenderedFeatures(e.point, { layers: ['head', 'visited', 'all-cities'] })
+        if (!feats.length) {
+          hoverPopup.remove()
+          map.getCanvas().style.cursor = sourceKind() === 'geo' ? 'crosshair' : ''
+          return
+        }
+        const f = feats[0], id = f.properties.id, lvl = f.properties.level
+        map.getCanvas().style.cursor = 'pointer'
+        hoverPopup.setLngLat(e.lngLat)
+          .setHTML(`<b>${mediaUrls[id] || '#' + id}</b><br>top level: <span class="lvl">L${lvl}</span>`)
+          .addTo(map)
+      })
 
       // feder index (search only) — uses the selected source
       applySourceUi()

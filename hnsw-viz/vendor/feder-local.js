@@ -8704,6 +8704,18 @@ var FederIndex = class {
   async getVectorsCount() {
     return Object.keys(this.id2vector).length;
   }
+  async getHnswNodeLevels() {
+    const idx = this.index;
+    if (!idx || !idx.linkLists_levels)
+      return null;
+    const labels = idx.labels;
+    const levels = {};
+    idx.linkLists_levels.forEach((ll, i) => {
+      const label = labels ? labels[i] : i;
+      levels[`${label}`] = ll ? ll.length : 0;
+    });
+    return levels;
+  }
 };
 
 // federjs/FederLayout/visDataHandler/hnsw/defaultLayoutParamsHnsw.ts
