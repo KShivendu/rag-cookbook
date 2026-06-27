@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>HNSW traversal on the globe — geonames 8k (maplibre)</title>
+  <title>HNSW traversal on the globe — geonames cities (maplibre)</title>
   <link href="./vendor/maplibre-gl.css" rel="stylesheet" />
   <style>
     :root { color-scheme: dark; }
@@ -54,10 +54,16 @@
 <body>
   <div id="app">
     <div id="controls">
+      <label>Dataset:
+        <select id="dataset-select" style="background:#0c1326;border:1px solid #23335c;color:#e7f0ff;padding:6px 8px;border-radius:6px;">
+          <option value="50000" selected>Geonames 50k</option>
+          <option value="8000">Geonames 8k</option>
+        </select>
+      </label>
       <label>Source:
         <select id="source-select" style="background:#0c1326;border:1px solid #23335c;color:#e7f0ff;padding:6px 8px;border-radius:6px;">
-          <option value="hnsw_index_cities_geonames_8000.bin" data-kind="embed">Embedding (mxbai)</option>
-          <option value="hnsw_index_geo_8000.bin" data-kind="geo">Geographic (lat/long)</option>
+          <option value="embed" selected>Embedding (mxbai)</option>
+          <option value="geo">Geographic (lat/long)</option>
         </select>
       </label>
       <label>Query:
@@ -93,6 +99,8 @@
         </table>
         <div id="legend">
           <div><span class="sw" style="background:#A7B0C0"></span>visited city</div>
+          <div><span class="sw" style="background:#9D4EDD"></span>L2 hub (always shown)</div>
+          <div><span class="sw" style="background:#52B788"></span>L3 hub (always shown)</div>
           <div id="legend-levels"></div>
           <div><span class="sw" style="background:#FFFFFF"></span>query target</div>
           <div><span class="sw" style="background:#F36E4B"></span>top-K result</div>
@@ -105,12 +113,22 @@
   <script src="./vendor/topojson-client.min.js"></script>
   <script type="module">
     const { Feder } = await import(`./vendor/feder-local.js?ts=${Date.now()}`)
-    import * as words from "./words_cities_geonames_8000.js"
 
+    // Each dataset bundles a names/geo module plus an embedding + geographic
+    // index (all row-aligned). Words are imported dynamically on dataset change.
+    const DATASETS = {
+      '50000': { label: 'Geonames 50k', words: './cities_geonames_50000.js',
+        embed: 'hnsw_index_cities_geonames_50000.bin', geo: 'hnsw_index_geo_50000.bin' },
+      '8000': { label: 'Geonames 8k', words: './words_cities_geonames_8000.js',
+        embed: 'hnsw_index_cities_geonames_8000.bin', geo: 'hnsw_index_geo_8000.bin' },
+    }
+    const datasetSelect = document.querySelector('#dataset-select')
     const sourceSelect = document.querySelector('#source-select')
-    const sourceKind = () => sourceSelect.selectedOptions[0]?.dataset.kind || 'embed'
-    const mediaUrls = words.mediaUrls
-    const geoCoords = words.geoCoords
+    const sourceKind = () => sourceSelect.value || 'embed'
+    const activeDataset = () => DATASETS[datasetSelect.value]
+    const activeIndexFile = () => activeDataset()[sourceKind()]
+    // Populated on dataset load (mutable so closures read the live arrays).
+    let mediaUrls = [], geoCoords = []
     const TOP_K = 10
 
     const statusEl = document.querySelector('#status')
@@ -350,17 +368,55 @@
       if (!map.getSource('all-cities')) return
       map.getSource('all-cities').setData(fc(
         geoCoords.map((g, i) => g ? cityFeature(i) : null).filter(Boolean)))
+      // always-on L2/L3 hubs
+      if (map.getSource('hubs')) map.getSource('hubs').setData(fc(
+        geoCoords.map((g, i) => (g && topLevelOf(i) >= 2) ? cityFeature(i) : null).filter(Boolean)))
     }
     const loadIndex = async (file) => {
-      setStatus(`Loading source "${file}"…`)
-      feder = new Feder({ filePath: file, source: 'hnswlib' })
-      await feder.initFederPromise
+      setStatus(`Loading index "${file}"…`)
+      // Pre-check existence so a not-yet-built index fails cleanly.
+      try {
+        const head = await fetch(file, { method: 'HEAD' })
+        if (!head.ok) throw new Error(`HTTP ${head.status}`)
+      } catch {
+        feder = null
+        setStatus(`Index "${file}" not available yet (the ${sourceKind()} index for this dataset may still be building).`, true)
+        return
+      }
+      try {
+        feder = new Feder({ filePath: file, source: 'hnswlib' })
+        await feder.initFederPromise
+        await feder.federIndex.getVectorsCount()
+      } catch (err) {
+        feder = null
+        setStatus(`Failed to load index "${file}": ${err.message}`, true)
+        return
+      }
       nodeLevels = await feder.federIndex.getHnswNodeLevels()
       rebuildAllCities()
       if (lastRun?.type === 'id') await runByTargetId(lastRun.id)
       else if (lastRun?.type === 'latlon' && sourceKind() === 'geo') await runByLatLon(lastRun.lat, lastRun.lon)
       else if (lastRun?.type === 'vector' && sourceKind() === 'embed') await runByVector(lastRun.vector, lastRun.label)
       else await runByTargetId(Math.floor(Math.random() * mediaUrls.length))
+    }
+    // Load a dataset's names/geo module, rebuild the autocomplete, then load
+    // its active index. Resets lastRun (node ids differ across datasets).
+    const loadDataset = async (key) => {
+      const ds = DATASETS[key]
+      setStatus(`Loading dataset "${ds.label}"…`)
+      const mod = await import(`${ds.words}?ts=${Date.now()}`)
+      mediaUrls = mod.mediaUrls || mod.default || []
+      geoCoords = mod.geoCoords || []
+      wordToId = {}
+      const dl = document.querySelector('#query-list'); dl.innerHTML = ''
+      const frag = document.createDocumentFragment()
+      mediaUrls.forEach((name, id) => {
+        wordToId[String(name).toLowerCase()] = id
+        if (id < 3000) { const o = document.createElement('option'); o.value = name; frag.appendChild(o) }
+      })
+      dl.appendChild(frag)
+      lastRun = null
+      await loadIndex(activeIndexFile())
     }
     const startTrace = (sr, targetId, queryLabel, targetLngLat = null) => {
       const events = buildSearchStepEvents(sr)
@@ -425,7 +481,8 @@
         : 'city, state, country (or free text)'
       map.getCanvas().style.cursor = geo ? 'crosshair' : ''
     }
-    sourceSelect.addEventListener('change', () => { applySourceUi(); loadIndex(sourceSelect.value) })
+    sourceSelect.addEventListener('change', () => { applySourceUi(); loadIndex(activeIndexFile()) })
+    datasetSelect.addEventListener('change', () => loadDataset(datasetSelect.value))
 
     // Click the map/globe to traverse from that point (geographic source only).
     // maplibre gives real lng/lat from e.lngLat on both mercator and globe.
@@ -460,11 +517,6 @@
     map.on('load', async () => {
       map.setProjection({ type: 'globe' })
 
-      // datalist
-      const dl = document.querySelector('#query-list'), frag = document.createDocumentFragment()
-      mediaUrls.forEach((name, id) => { wordToId[String(name).toLowerCase()] = id; if (id < 3000) { const o = document.createElement('option'); o.value = name; frag.appendChild(o) } })
-      dl.appendChild(frag)
-
       // world borders from local topojson
       const topo = await fetch('./vendor/countries-110m.json').then(r => r.json())
       const land = topojson.feature(topo, topo.objects.countries)
@@ -472,10 +524,21 @@
       map.addLayer({ id: 'country-fill', type: 'fill', source: 'countries', paint: { 'fill-color': '#0e1830', 'fill-opacity': 1 } })
       map.addLayer({ id: 'country-line', type: 'line', source: 'countries', paint: { 'line-color': '#243a63', 'line-width': 0.5 } })
 
-      // dataset backdrop (all 8k cities) — populated with levels in loadIndex
+      // dataset backdrop (all cities) — populated with levels in loadIndex
       map.addSource('all-cities', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'all-cities', type: 'circle', source: 'all-cities',
         paint: { 'circle-radius': 1.4, 'circle-color': '#33507f', 'circle-opacity': 0.5 } })
+
+      // upper-level hubs (L2/L3) — always shown, colored by level (matches arcs)
+      map.addSource('hubs', { type: 'geojson', data: fc([]) })
+      map.addLayer({ id: 'hubs', type: 'circle', source: 'hubs',
+        layout: { 'circle-sort-key': ['get', 'level'] },
+        paint: {
+          'circle-radius': ['match', ['get', 'level'], 3, 6, /* L2 */ 4],
+          'circle-color': ['match', ['get', 'level'], 3, '#52B788', /* L2 */ '#9D4EDD'],
+          'circle-opacity': 0.95,
+          'circle-stroke-color': '#05070f', 'circle-stroke-width': 1,
+        } })
 
       // traversal layers
       map.addSource('visited', { type: 'geojson', data: fc([]) })
@@ -492,7 +555,7 @@
       // hover tooltip: city label + its top HNSW level (in the active index)
       const hoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'hov-popup' })
       map.on('mousemove', (e) => {
-        const feats = map.queryRenderedFeatures(e.point, { layers: ['head', 'visited', 'all-cities'] })
+        const feats = map.queryRenderedFeatures(e.point, { layers: ['head', 'hubs', 'visited', 'all-cities'] })
         if (!feats.length) {
           hoverPopup.remove()
           map.getCanvas().style.cursor = sourceKind() === 'geo' ? 'crosshair' : ''
@@ -505,9 +568,9 @@
           .addTo(map)
       })
 
-      // feder index (search only) — uses the selected source
+      // load the default dataset + its active index, then run a query
       applySourceUi()
-      await loadIndex(sourceSelect.value)
+      await loadDataset(datasetSelect.value)
     })
   </script>
 </body>

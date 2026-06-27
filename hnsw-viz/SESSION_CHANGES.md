@@ -256,3 +256,26 @@ This file captures what was changed in recent agent sessions so you don't have t
   (label -> top level from `linkLists_levels`), rebuilt into the bundle.
   City point features (backdrop/visited/head) carry `id` + `level`.
 
+## Session update (latest - larger 50k cities dataset)
+
+- Integrated a much larger cities dataset (default), keeping 8k as an option.
+  - Source: full `geo_dataset.parquet` (167,991 rows / 165,738 unique cities).
+  - `dataset_scripts/sample_geonames_for_hnsw.py --sizes 50000` ->
+    `cities_geonames_50000.{js,json,geo.json,meta.json}` (50k rows, 245
+    countries, ~35% ambiguous names).
+  - geo index: `build_hnsw_geo.py` -> `hnsw_index_geo_50000.bin`.
+  - embedding index: `build_hnsw_mixedbread.py --input cities_geonames_50000.json`
+    -> `hnsw_index_cities_geonames_50000.bin` (mxbai, dim 1024).
+    Note: build the embed index from the `.json` (the `.js` regex parser trips
+    on city names containing `]`).
+- `map_viz_gl.html`: added a **Dataset** dropdown (Geonames 50k default, 8k
+  kept). Words/geoCoords are imported dynamically per dataset; the index is
+  `DATASETS[dataset][embed|geo]`. Missing indexes (e.g. still building) are
+  detected via a HEAD pre-check and reported cleanly.
+- Convention: large embedding `.bin` files stay local/regenerable (not
+  committed); small geo `.bin`, dataset scripts, and source parquet are tracked.
+- Always-on **L2/L3 hubs**: a dedicated `hubs` maplibre layer draws every L2
+  (purple) and L3 (green) node colored by level, independent of the dataset
+  backdrop toggle and the traversal animation (`circle-sort-key` puts L3 on
+  top; hover hit-tests hubs too). Rebuilt per index in `rebuildAllCities`.
+
