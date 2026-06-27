@@ -231,3 +231,18 @@ This file captures what was changed in recent agent sessions so you don't have t
   camera to settle first.
 - Verification: `.playwright-mcp/map-gl-flat.png`, `.playwright-mcp/map-gl-globe.png`.
 
+## Session update (latest - geographic HNSW source)
+
+- `build_hnsw_geo.py` (new): builds an HNSW index from real lat/long instead of
+  embeddings. Each city -> 3D unit-sphere vector, so L2 nearest neighbours equal
+  great-circle nearest neighbours globally (no pole distortion / antimeridian
+  seam). Row order preserved -> stays aligned with `words_cities_geonames_8000.js`.
+  Output: `hnsw_index_geo_8000.bin` (M=16, ef_construction=200, dim=3).
+- Both map viz pages get a **Source** dropdown:
+  - Embedding (mxbai) -> `hnsw_index_cities_geonames_8000.bin`
+  - Geographic (lat/long) -> `hnsw_index_geo_8000.bin`
+  Switching re-inits feder and replays the last query (direct contrast).
+  Free-text queries are disabled for the geographic source (no text->3D).
+- Verification: `.playwright-mcp/map-gl-geo-source.png` — geo source returns
+  truly nearby cities (Top-K within a few hundred km).
+
