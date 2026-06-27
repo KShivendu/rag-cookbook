@@ -352,3 +352,17 @@ This file captures what was changed in recent agent sessions so you don't have t
 - Note: only hnswlib lacks IVF; faiss provides it and feder already supports it.
 - Large mxbai `.faiss` stay local; small geo `.faiss` + scripts tracked.
 
+## Session update (latest - Random embeddings source)
+
+- HNSW viz gets a 4th Source: **Random (1024-d noise)** — `build_random_index.py`
+  builds an HNSW index over Gaussian unit vectors (mxbai-shaped, seed 42, no
+  structure). Demonstrates high-dim **distance concentration**: nearest neighbors
+  sit at ~equal distance, the greedy walk wanders, and top-K scatter worldwide
+  (verified: same city -> mxbai gives coherent local neighbors at dist 0.7-0.8;
+  random gives Russia/Ethiopia/Guatemala at ~1.33 each). Query = city / random /
+  click-snap (no text/coords). Large `.bin` stays local; script tracked.
+- Framing (see todo.md "Random-embedding experiments"): HNSW's construction
+  randomness only dominates when the distance gradient flattens — i.e. as
+  intrinsic dim rises. geo (~2) and GeoCLIP (~2) are low-dim controls; random is
+  worst-case. (Items 2-3: seed-toggle + control framing still TODO.)
+

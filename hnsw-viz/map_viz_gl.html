@@ -108,6 +108,7 @@
           <option value="embed" selected>Embedding (mxbai)</option>
           <option value="geo">Geographic (lat/long)</option>
           <option value="geoclip">GeoCLIP (learned location)</option>
+          <option value="random">Random (1024-d noise)</option>
         </select>
       </label>
       <label>Query:
@@ -165,10 +166,10 @@
     const DATASETS = {
       '50000': { label: 'Geonames 50k', words: './cities_geonames_50000.js',
         embed: 'hnsw_index_cities_geonames_50000.bin', geo: 'hnsw_index_geo_50000.bin',
-        geoclip: 'hnsw_index_geoclip_50000.bin' },
+        geoclip: 'hnsw_index_geoclip_50000.bin', random: 'hnsw_index_random_50000.bin' },
       '8000': { label: 'Geonames 8k', words: './words_cities_geonames_8000.js',
         embed: 'hnsw_index_cities_geonames_8000.bin', geo: 'hnsw_index_geo_8000.bin',
-        geoclip: 'hnsw_index_geoclip_8000.bin' },
+        geoclip: 'hnsw_index_geoclip_8000.bin', random: 'hnsw_index_random_8000.bin' },
     }
     const datasetSelect = document.querySelector('#dataset-select')
     const sourceSelect = document.querySelector('#source-select')
@@ -559,9 +560,9 @@
         return
       }
       const id = wordToId[q.toLowerCase()]
-      if (id != null) { await runByTargetId(id); return }  // works for embed + geoclip (stored vector)
-      if (sourceKind() === 'geoclip') {
-        setStatus('GeoCLIP source: pick an indexed city (free-text / coords need a GeoCLIP server).', true)
+      if (id != null) { await runByTargetId(id); return }  // works for embed/geoclip/random (stored vector)
+      if (sourceKind() === 'geoclip' || sourceKind() === 'random') {
+        setStatus(`${sourceKind() === 'random' ? 'Random' : 'GeoCLIP'} source: pick an indexed city or click the map.`, true)
         return
       }
       // embedding source: free text via the embed server
@@ -578,7 +579,7 @@
       const k = sourceKind()
       document.querySelector('#query-input').placeholder =
         k === 'geo' ? 'lat, lon  ·  or city  ·  or click the map'
-        : k === 'geoclip' ? 'city  ·  or click the map (snaps to nearest city)'
+        : (k === 'geoclip' || k === 'random') ? 'city  ·  or click the map (snaps to nearest city)'
         : 'city / free text  ·  or click the map (snaps to nearest city)'
       // click works in every mode now (geo = exact coord; others = nearest city)
       map.getCanvas().style.cursor = 'crosshair'

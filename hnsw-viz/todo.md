@@ -30,6 +30,18 @@ Potential improvements across the HNSW and IVF visualizations.
 - [ ] Distance-ranked candidate reveal within probed cells, then top-K emerge.
 - [ ] nprobe → recall curve: tiny inline chart as nprobe is dragged.
 
+## Random-embedding experiments (understanding HNSW randomness)
+Concept: HNSW's construction randomness (level assignment, insertion order) only
+dominates when the data lacks a distance gradient. What matters is INTRINSIC dim,
+not ambient dim. geo (~2) and GeoCLIP (~2, smooth fn of lat/lon) are low-dim
+controls; mxbai is moderate; pure noise is worst-case (distance concentration).
+- [x] 1. Random source = Gaussian-noise 1024-d (mxbai-shaped) vectors -> HNSW
+      walk wanders, distances concentrate, top-K scatter worldwide & flip by seed.
+- [ ] 2. Second seed / insertion-order toggle per index -> "same data, different
+      graph": structured data keeps top-K stable, random data flips top-K.
+- [ ] 3. Keep geo + GeoCLIP as low-dim controls; frame the contrast: randomness
+      hurts ANN only as intrinsic dim rises and the distance gradient flattens.
+
 ## Cross-cutting / polish
 - [ ] Globe auto-rotate / record mode for clean LinkedIn capture.
 - [ ] GeoCLIP as an IVF source (build ivf_geoclip_*.faiss from geoclip_*.npy + dropdown option).
