@@ -1,0 +1,1128 @@
+
+<!DOCTYPE html>
+<html>
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>Feder</title>
+</head>
+
+<body style="background: #000; color: #ddd; font-family: system-ui, sans-serif; margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;">
+  <div id="controls-bar" style="display: flex; gap: 8px; align-items: center; padding: 12px; flex-wrap: wrap;">
+    <label for="index-file-input">Index file:</label>
+    <input id="index-file-input" type="file" accept=".bin,.index,application/octet-stream" style="padding: 4px 0;" />
+    <span id="selected-file-badge" style="font-size: 12px; color: #ffd479; background: #2a1f00; border: 1px solid #6a4b00; border-radius: 999px; padding: 4px 10px;">
+      hnsw_index_cities_geonames_8000.bin
+    </span>
+    <label for="start-word-input">Start query:</label>
+    <input id="start-word-input" list="start-word-list" type="text" placeholder="e.g. a person riding a bike" style="padding: 6px 8px; min-width: 220px" />
+    <datalist id="start-word-list"></datalist>
+    <button id="start-word-btn" style="padding: 6px 10px; cursor: pointer">Run Search</button>
+    <button id="random-word-btn" style="padding: 6px 10px; cursor: pointer">Random Query</button>
+    <label for="project-method-select">Projection:</label>
+    <select id="project-method-select" style="padding: 6px 8px;">
+      <option value="umap" selected>UMAP</option>
+      <option value="force">Force</option>
+    </select>
+    <label for="advanced-mode-toggle" style="display: inline-flex; align-items: center; gap: 6px;">
+      <input id="advanced-mode-toggle" type="checkbox" />
+      Advanced mode
+    </label>
+    <button id="left-panel-toggle-btn" style="padding: 6px 10px; cursor: pointer">Show left details</button>
+    <button id="zoom-out-btn" style="padding: 6px 10px; cursor: pointer">-</button>
+    <button id="zoom-in-btn" style="padding: 6px 10px; cursor: pointer">+</button>
+    <button id="zoom-reset-btn" style="padding: 6px 10px; cursor: pointer">Reset Zoom</button>
+    <label for="embed-server-url-input">Embedding server:</label>
+    <input id="embed-server-url-input" type="text" value="http://127.0.0.1:8765" style="padding: 6px 8px; min-width: 220px" />
+    <button id="embed-server-connect-btn" style="padding: 6px 10px; cursor: pointer">Connect</button>
+    <span id="embed-server-status" style="font-size: 12px; color: #aaa">server: off (indexed-only mode)</span>
+    <span id="query-token-status" style="font-size: 12px; color: #8fc7ff; max-width: 420px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title=""></span>
+    <span id="latency-status" style="font-size: 12px; color: #d5d5d5;"></span>
+    <span id="zoom-level" style="font-size: 12px; color: #aaa">100%</span>
+    <span id="start-word-status" style="font-size: 12px; color: #aaa"></span>
+  </div>
+  <div style="flex: 1; display: flex; min-height: 0; min-width: 0; overflow: hidden;">
+    <div id="viz-viewport" style="flex: 1; overflow: hidden; padding: 8px; min-width: 0;">
+      <div id="feder-zoom-root" style="transform-origin: top left;">
+        <div id="feder-container-8691660"></div>
+      </div>
+    </div>
+    <aside id="topk-panel" style="width: 360px; border-left: 1px solid #222; padding: 12px; overflow-y: auto; overflow-x: hidden; background: #070707; box-sizing: border-box;">
+      <div id="trace-panel-title" style="font-weight: 700; margin-bottom: 8px;">Top K results</div>
+      <div id="topk-context" style="font-size: 12px; color: #aaa; margin-bottom: 10px;"></div>
+      <section id="step-reason-section" style="display: none; margin-bottom: 14px; border: 1px solid #1b1b1b; border-radius: 8px; padding: 10px; background: #0d0d0d;">
+        <div style="font-weight: 600; margin-bottom: 6px;">Step reason</div>
+        <div id="step-reason-meta" style="font-size: 12px; color: #9bb3ff; margin-bottom: 6px;"></div>
+        <div id="step-reason-primary" style="font-size: 14px; color: #f1f3ff; margin-bottom: 4px;"></div>
+        <div id="step-reason-why" style="font-size: 12px; color: #aab0c6;"></div>
+      </section>
+      <section id="frontier-section" style="display: none; margin-bottom: 14px;">
+        <div style="font-weight: 600; margin-bottom: 6px;">Frontier queue (approx)</div>
+        <div id="frontier-context" style="font-size: 11px; color: #8f8f8f; margin-bottom: 6px;"></div>
+        <table style="width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed;">
+          <thead>
+            <tr style="color: #9aa2bf; text-align: left; border-bottom: 1px solid #1e1e1e;">
+              <th style="padding: 4px 0; width: 20px;">#</th>
+              <th style="padding: 4px 0;">Node</th>
+              <th style="padding: 4px 0; width: 58px;">Dist</th>
+              <th class="advanced-only" style="padding: 4px 0; width: 42px;">Delta</th>
+            </tr>
+          </thead>
+          <tbody id="frontier-list"></tbody>
+        </table>
+      </section>
+      <section>
+        <div style="font-weight: 600; margin-bottom: 6px;">Top K results</div>
+        <table style="width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed;">
+          <thead>
+            <tr style="color: #9aa2bf; text-align: left; border-bottom: 1px solid #1e1e1e;">
+              <th style="padding: 4px 0; width: 20px;">#</th>
+              <th style="padding: 4px 0;">Node</th>
+              <th style="padding: 4px 0; width: 58px;">Dist</th>
+              <th id="topk-header-geo" style="padding: 4px 0; width: 52px; display: none;">Geo km</th>
+              <th class="advanced-only" style="padding: 4px 0; width: 42px;">Delta</th>
+            </tr>
+          </thead>
+          <tbody id="topk-list"></tbody>
+        </table>
+      </section>
+    </aside>
+  </div>
+</body>
+
+<script type="module">
+
+
+import { Feder } from "./vendor/feder-local.js"
+import * as wordsModule from "./words_cities_geonames_8000.js"
+// console.log(Feder)
+
+let mediaUrls = wordsModule.mediaUrls
+/** @type {null | Array<{lat: number, lon: number} | null>} */
+let geoCoords = wordsModule.geoCoords ?? null
+
+// Each index .bin has a matching word/label list. The default page import
+// only covers cities_geonames_8000; for any other index we must also swap the
+// labels, otherwise nodes get mislabeled with the wrong dataset's words.
+const INDEX_TO_WORDS_FILE = {
+  'hnsw_index_cities_geonames_8000.bin': './words_cities_geonames_8000.js',
+  'hnsw_index_popular_3k.bin': './words_popular_3k.js',
+  'hnsw_index_kids_common_5k.bin': './words_kids_common_5k.js',
+  'hnsw_index_coco_2017_5k.bin': './sentences_coco_2017_5k.js',
+}
+
+// Resolve candidate words-module paths for a given index filename. Falls back
+// to deriving `words_<key>.js` / `sentences_<key>.js` from `hnsw_index_<key>.bin`.
+const resolveWordsModulePaths = (indexFileName) => {
+  if (INDEX_TO_WORDS_FILE[indexFileName]) return [INDEX_TO_WORDS_FILE[indexFileName]]
+  const match = String(indexFileName).match(/^hnsw_index_(.+)\.bin$/i)
+  const key = match ? match[1] : null
+  if (!key) return []
+  return [`./words_${key}.js`, `./sentences_${key}.js`]
+}
+
+// Load and swap the label list to match the selected index. Returns the path
+// that was loaded, or null if no matching words file could be found (in which
+// case the previously loaded labels are kept).
+const loadWordsForIndex = async (indexFileName) => {
+  const candidates = resolveWordsModulePaths(indexFileName)
+  for (const path of candidates) {
+    try {
+      const mod = await import(path)
+      const urls = mod.mediaUrls ?? mod.default
+      if (Array.isArray(urls)) {
+        mediaUrls = urls
+        geoCoords = mod.geoCoords ?? null
+        return path
+      }
+    } catch (error) {
+      // Try the next candidate (file may not exist for custom uploads).
+    }
+  }
+  return null
+}
+
+const mediaCallback = (rowId) => rowId in mediaUrls ? mediaUrls[rowId] : null
+let wordToId = {}
+let indexedWordCount = 0
+const getFederViewParams = () => ({
+    width: Math.max(640, window.innerWidth - 24),
+    height: Math.max(360, window.innerHeight - 180),
+    mediaType: 'text',
+    projectMethod: 'umap',
+    projectParams: {
+      nNeighbors: 15,
+      minDist: 0.1,
+      projectSeed: 'hnsw-viz-umap',
+    },
+})
+
+const containerEl = document.querySelector('#feder-container-8691660')
+const vizViewportEl = document.querySelector('#viz-viewport')
+const zoomRootEl = document.querySelector('#feder-zoom-root')
+const controlsBarEl = document.querySelector('#controls-bar')
+const indexFileInput = document.querySelector('#index-file-input')
+const selectedFileBadge = document.querySelector('#selected-file-badge')
+const startWordInput = document.querySelector('#start-word-input')
+const startWordList = document.querySelector('#start-word-list')
+const startWordBtn = document.querySelector('#start-word-btn')
+const randomWordBtn = document.querySelector('#random-word-btn')
+const projectMethodSelect = document.querySelector('#project-method-select')
+const advancedModeToggle = document.querySelector('#advanced-mode-toggle')
+const leftPanelToggleBtn = document.querySelector('#left-panel-toggle-btn')
+const zoomOutBtn = document.querySelector('#zoom-out-btn')
+const zoomInBtn = document.querySelector('#zoom-in-btn')
+const zoomResetBtn = document.querySelector('#zoom-reset-btn')
+const embedServerUrlInput = document.querySelector('#embed-server-url-input')
+const embedServerConnectBtn = document.querySelector('#embed-server-connect-btn')
+const embedServerStatusEl = document.querySelector('#embed-server-status')
+const queryTokenStatusEl = document.querySelector('#query-token-status')
+const latencyStatusEl = document.querySelector('#latency-status')
+const zoomLevelEl = document.querySelector('#zoom-level')
+const statusEl = document.querySelector('#start-word-status')
+const topkListEl = document.querySelector('#topk-list')
+const topkContextEl = document.querySelector('#topk-context')
+const tracePanelTitleEl = document.querySelector('#trace-panel-title')
+const stepReasonSectionEl = document.querySelector('#step-reason-section')
+const frontierSectionEl = document.querySelector('#frontier-section')
+const stepReasonMetaEl = document.querySelector('#step-reason-meta')
+const stepReasonPrimaryEl = document.querySelector('#step-reason-primary')
+const stepReasonWhyEl = document.querySelector('#step-reason-why')
+const frontierContextEl = document.querySelector('#frontier-context')
+const frontierListEl = document.querySelector('#frontier-list')
+const hopTooltipEl = document.createElement('div')
+hopTooltipEl.id = 'hop-tooltip'
+hopTooltipEl.style.position = 'fixed'
+hopTooltipEl.style.zIndex = '9999'
+hopTooltipEl.style.pointerEvents = 'none'
+hopTooltipEl.style.padding = '6px 8px'
+hopTooltipEl.style.border = '1px solid #2d65ff'
+hopTooltipEl.style.borderRadius = '6px'
+hopTooltipEl.style.background = 'rgba(5, 10, 26, 0.95)'
+hopTooltipEl.style.color = '#d7e5ff'
+hopTooltipEl.style.fontSize = '12px'
+hopTooltipEl.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
+hopTooltipEl.style.display = 'none'
+document.body.appendChild(hopTooltipEl)
+let selectedIndexFileUrl = 'hnsw_index_cities_geonames_8000.bin'
+let selectedIndexFileName = 'hnsw_index_cities_geonames_8000.bin'
+let selectedProjectMethod = 'umap'
+let feder = null
+let indexVectorDim = null
+let embeddingServerUrl = 'http://127.0.0.1:8765'
+let embeddingServerOnline = false
+let zoomScale = 1
+let panX = 0
+let panY = 0
+const MIN_ZOOM = 0.5
+const MAX_ZOOM = 2.5
+const ZOOM_STEP = 0.1
+let lastRun = { type: 'none', word: null, id: null }
+/** Query point for great-circle distance (only when search starts from an indexed id with coords). */
+let queryGeoPoint = null
+const TOP_K_WORDS = 10
+const FRONTIER_WORDS = 10
+let topKAnimationToken = 0
+let isAdvancedMode = false
+let isLeftPanelCollapsed = true
+let topKContextLabel = ''
+let topKFinalResults = []
+let topKFrameRanks = []
+let frontierFrameRanks = []
+let searchStepEvents = []
+let currentTraceEvent = null
+let topKLastFrameIndex = -1
+let hopEuclideanByLevel = []
+let activeHoverCanvas = null
+let activeHoverMoveHandler = null
+let activeHoverLeaveHandler = null
+let isPanning = false
+let panStartClientX = 0
+let panStartClientY = 0
+let panStartX = 0
+let panStartY = 0
+let lastEmbeddingLatencyMs = null
+let lastEmbeddingRoundTripMs = null
+let lastSearchLatencyMs = null
+
+const setStatus = (text, isError = false) => {
+  statusEl.textContent = text
+  statusEl.style.color = isError ? '#ff8080' : '#aaa'
+}
+
+const setEmbeddingServerStatus = (text, isError = false, isOnline = false) => {
+  embedServerStatusEl.textContent = text
+  if (isError) {
+    embedServerStatusEl.style.color = '#ff8080'
+  } else if (isOnline) {
+    embedServerStatusEl.style.color = '#8effb2'
+  } else {
+    embedServerStatusEl.style.color = '#aaa'
+  }
+}
+
+const setQueryTokenStatus = (tokens) => {
+  if (!Array.isArray(tokens) || tokens.length === 0) {
+    queryTokenStatusEl.textContent = ''
+    queryTokenStatusEl.title = ''
+    return
+  }
+  const tokenText = `tokens: ${tokens.join(', ')}`
+  queryTokenStatusEl.textContent = tokenText
+  queryTokenStatusEl.title = tokenText
+}
+
+const resetLatencyStatus = () => {
+  lastEmbeddingLatencyMs = null
+  lastEmbeddingRoundTripMs = null
+  lastSearchLatencyMs = null
+  latencyStatusEl.textContent = ''
+}
+
+const renderLatencyStatus = () => {
+  const parts = []
+  if (Number.isFinite(lastEmbeddingLatencyMs)) {
+    const roundTripSuffix = Number.isFinite(lastEmbeddingRoundTripMs)
+      ? ` (rt ${lastEmbeddingRoundTripMs.toFixed(1)}ms)`
+      : ''
+    parts.push(`embed ${lastEmbeddingLatencyMs.toFixed(1)}ms${roundTripSuffix}`)
+  }
+  if (Number.isFinite(lastSearchLatencyMs)) {
+    parts.push(`search ${lastSearchLatencyMs.toFixed(1)}ms`)
+  }
+  latencyStatusEl.textContent = parts.join(' | ')
+}
+
+const setSelectedFileBadge = (name) => {
+  selectedFileBadge.textContent = name
+}
+
+const applyAdvancedMode = () => {
+  const panelEl = document.querySelector('#topk-panel')
+  if (panelEl) {
+    panelEl.style.width = isAdvancedMode ? '400px' : '300px'
+  }
+  tracePanelTitleEl.textContent = isAdvancedMode ? 'HNSW search trace' : 'Top K results'
+  stepReasonSectionEl.style.display = isAdvancedMode ? 'block' : 'none'
+  frontierSectionEl.style.display = isAdvancedMode ? 'block' : 'none'
+  document.querySelectorAll('.advanced-only').forEach((el) => {
+    el.style.display = isAdvancedMode ? '' : 'none'
+  })
+}
+
+const applyLeftPanelMode = () => {
+  const staticPanelEl = containerEl.querySelector('.panel-border')
+  leftPanelToggleBtn.textContent = isLeftPanelCollapsed ? 'Show left details' : 'Hide left details'
+  if (!staticPanelEl) return
+  if (isLeftPanelCollapsed) {
+    staticPanelEl.style.display = 'none'
+  } else {
+    staticPanelEl.style.display = 'block'
+  }
+}
+
+const createFeder = (filePath) => {
+  const instance = new Feder({
+    filePath,
+    source: "hnswlib",
+    domSelector: "#feder-container-8691660",
+    viewParams: {
+      ...getFederViewParams(),
+      projectMethod: selectedProjectMethod,
+      mediaCallback,
+      onSearchProgress: ({ p }) => renderTraceAtProgress(p),
+    }
+  })
+  instance.setSearchParams({'k': 10, 'ef': 8})
+  return instance
+}
+
+let lastWordsLoad = { fileName: selectedIndexFileName, path: INDEX_TO_WORDS_FILE['hnsw_index_cities_geonames_8000.bin'], ok: true }
+
+const initFederFromFilePath = async (filePath, fileName) => {
+  // Swap labels to match the selected index before building wordToId below.
+  const wordsPath = await loadWordsForIndex(fileName)
+  lastWordsLoad = { fileName, path: wordsPath, ok: wordsPath != null }
+  feder = createFeder(filePath)
+  selectedIndexFileUrl = filePath
+  selectedIndexFileName = fileName
+  setSelectedFileBadge(fileName)
+  await feder.initFederPromise
+  const idCount = await feder.federIndex.getVectorsCount()
+  indexedWordCount = idCount
+  const sampleVector = idCount > 0 ? await feder.federIndex.getVectorById(0) : []
+  indexVectorDim = Array.isArray(sampleVector) ? sampleVector.length : (sampleVector?.length ?? null)
+  wordToId = {}
+  for (let id = 0; id < idCount; id++) {
+    const key = String(mediaUrls[id] ?? '').toLowerCase()
+    if (!key) continue
+    if (!(key in wordToId)) wordToId[key] = id
+  }
+  populateWordAutocomplete()
+}
+
+const rerunCurrentWithNewProjection = async () => {
+  clearViz()
+  setStatus(`Switching projection to ${selectedProjectMethod.toUpperCase()}...`)
+  try {
+    await initFederFromFilePath(selectedIndexFileUrl, selectedIndexFileName)
+    if (lastRun.id != null) {
+      await runById(lastRun.id, lastRun.word, false)
+    } else {
+      await runRandom(false)
+    }
+    setStatus(`Projection: ${selectedProjectMethod.toUpperCase()}.`)
+  } catch (error) {
+    setStatus(`Failed to switch projection.`, true)
+    console.error(error)
+  }
+}
+
+const clearViz = () => {
+  containerEl.innerHTML = ''
+}
+
+const getWordById = (id) => {
+  const value = mediaUrls[id]
+  return value == null ? `[id:${id}]` : String(value)
+}
+
+const formatDistance = (value, precision = 4) => (
+  Number.isFinite(value) ? Number(value).toFixed(precision) : 'n/a'
+)
+
+/** Haversine distance in km (WGS84). */
+const haversineKm = (a, b) => {
+  if (!a || !b) return NaN
+  const R = 6371
+  const toRad = (d) => (d * Math.PI) / 180
+  const dLat = toRad(b.lat - a.lat)
+  const dLon = toRad(b.lon - a.lon)
+  const lat1 = toRad(a.lat)
+  const lat2 = toRad(b.lat)
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)))
+}
+
+const formatGeoKm = (km) => {
+  if (!Number.isFinite(km)) return 'n/a'
+  if (km >= 1000) return `${Math.round(km)}`
+  return `${km.toFixed(1)}`
+}
+
+const getGeoPointForId = (id) => {
+  if (id == null || !Array.isArray(geoCoords)) return null
+  const g = geoCoords[id]
+  if (!g || typeof g.lat !== 'number' || typeof g.lon !== 'number') return null
+  return g
+}
+
+const shouldShowGeoKmColumn = () =>
+  queryGeoPoint != null &&
+  Array.isArray(geoCoords) &&
+  geoCoords.length > 0
+
+const computeRankMap = (rows) => {
+  const map = new Map()
+  rows.forEach((row, index) => {
+    map.set(String(row.id), index + 1)
+  })
+  return map
+}
+
+const makeRankDelta = (prevRankMap, id, nextRank) => {
+  const prevRank = prevRankMap.get(String(id))
+  if (!Number.isFinite(prevRank)) return 'new'
+  const delta = prevRank - nextRank
+  if (delta === 0) return '-'
+  return delta > 0 ? `+${delta}` : `${delta}`
+}
+
+const renderQueueTable = (tbodyEl, rows, prevRankMap, rowColor = '#ddd', tableRole = 'other') => {
+  const showGeo = tableRole === 'topk' && shouldShowGeoKmColumn()
+  const geoHeader = document.getElementById('topk-header-geo')
+  if (geoHeader) {
+    geoHeader.style.display = showGeo ? '' : 'none'
+  }
+
+  tbodyEl.innerHTML = ''
+  const fragment = document.createDocumentFragment()
+  rows.forEach((row, index) => {
+    const tr = document.createElement('tr')
+    tr.style.borderBottom = '1px solid #131313'
+    tr.style.color = rowColor
+    const rank = index + 1
+    const delta = makeRankDelta(prevRankMap, row.id, rank)
+    const geoCell = showGeo
+      ? (() => {
+          const dest = getGeoPointForId(row.id)
+          const km = dest ? haversineKm(queryGeoPoint, dest) : NaN
+          return `<td style="padding: 4px 0; white-space: nowrap; color: #9cd6b8;">${formatGeoKm(km)}</td>`
+        })()
+      : ''
+    tr.innerHTML = `
+      <td style="padding: 4px 0;">${rank}</td>
+      <td style="padding: 4px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${getWordById(row.id)}">${String(getWordById(row.id))}</td>
+      <td style="padding: 4px 0; white-space: nowrap;">${formatDistance(row.dis ?? row.distance ?? row.score)}</td>
+      ${geoCell}
+      <td class="advanced-only" style="padding: 4px 0; white-space: nowrap; color: ${delta === 'new' ? '#7cd992' : '#98a2d4'}; display: ${isAdvancedMode ? '' : 'none'};">${delta}</td>
+    `
+    fragment.appendChild(tr)
+  })
+  tbodyEl.appendChild(fragment)
+}
+
+const reasonForEvent = (eventType, eventData) => {
+  if (eventType === 'pop_candidate') {
+    return {
+      primary: `Popped candidate ${eventData.targetId} (dist=${formatDistance(eventData.dist, 3)})`,
+      why: 'Reason: this node became the next frontier point to expand.',
+    }
+  }
+  if (eventType === 'update_best') {
+    return {
+      primary: `Best improved via ${eventData.sourceId} -> ${eventData.targetId} (${formatDistance(eventData.prevBest, 3)} -> ${formatDistance(eventData.bestDist, 3)})`,
+      why: 'Reason: traversed edge produced a strictly better nearest candidate.',
+    }
+  }
+  if (eventType === 'expand_neighbor') {
+    return {
+      primary: `Expanded edge ${eventData.sourceId} -> ${eventData.targetId} (dist=${formatDistance(eventData.dist, 3)})`,
+      why: eventData.improved
+        ? 'Reason: neighbor distance improved queue ordering.'
+        : 'Reason: edge explored, but did not improve known best distance.',
+    }
+  }
+  return {
+    primary: `Processed edge ${eventData.sourceId} -> ${eventData.targetId}`,
+    why: 'Reason: recorded search traversal step.',
+  }
+}
+
+const buildSearchStepEvents = (searchRecords) => {
+  const bestDistById = new Map()
+  const events = []
+  const levels = searchRecords?.searchRecords ?? []
+  const totalLevels = levels.length
+  let bestDist = Number.POSITIVE_INFINITY
+  levels.forEach((levelRecords, sourceLevel) => {
+    const level = totalLevels - 1 - sourceLevel
+    levelRecords.forEach((record) => {
+      const [sourceId, targetId, dist] = record
+      if (!Number.isFinite(dist) || dist < 0) return
+      const targetKey = String(targetId)
+      const prevDist = bestDistById.get(targetKey)
+      const improved = prevDist === undefined || dist < prevDist
+      if (improved) bestDistById.set(targetKey, dist)
+      const prevBest = bestDist
+      if (dist < bestDist) bestDist = dist
+      const topk = Array.from(bestDistById.entries())
+        .map(([id, score]) => ({ id, dis: score }))
+        .sort((a, b) => a.dis - b.dis)
+        .slice(0, TOP_K_WORDS)
+      const frontier = Array.from(bestDistById.entries())
+        .map(([id, score]) => ({ id, dis: score }))
+        .sort((a, b) => a.dis - b.dis)
+        .slice(0, FRONTIER_WORDS)
+      const eventType = sourceId === targetId
+        ? 'pop_candidate'
+        : dist < prevBest
+          ? 'update_best'
+          : 'expand_neighbor'
+      const step = events.length + 1
+      events.push({
+        step,
+        level,
+        sourceId,
+        targetId,
+        dist,
+        bestDist,
+        prevBest,
+        improved,
+        eventType,
+        topk,
+        frontier,
+      })
+    })
+  })
+  return events
+}
+
+const renderStepReason = (event, progressPct) => {
+  const reason = reasonForEvent(event.eventType, event)
+  stepReasonMetaEl.textContent = `Step ${event.step}/${searchStepEvents.length} • Level ${event.level} • ${progressPct}%`
+  stepReasonPrimaryEl.textContent = reason.primary
+  stepReasonWhyEl.textContent = reason.why
+}
+
+const getL2Distance = (a, b) => {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return NaN
+  let sumSq = 0
+  for (let i = 0; i < a.length; i++) {
+    const delta = a[i] - b[i]
+    sumSq += delta * delta
+  }
+  return Math.sqrt(sumSq)
+}
+
+const buildHopEuclideanLookup = (searchRecords) => {
+  const records = searchRecords?.searchRecords ?? []
+  const numLevels = records.length
+  const perLevel = Array.from({ length: numLevels }, () => new Map())
+  const vectorById = new Map()
+  ;(searchRecords?.visitedVectors ?? []).forEach((item) => {
+    if (item && item.id != null && Array.isArray(item.vector)) {
+      vectorById.set(String(item.id), item.vector)
+    }
+  })
+  records.forEach((levelRecords, sourceOrderLevel) => {
+    const renderLevel = numLevels - 1 - sourceOrderLevel
+    const levelMap = perLevel[renderLevel]
+    levelRecords.forEach((record) => {
+      const [sourceId, targetId] = record
+      if (sourceId === targetId) return
+      const sourceKey = String(sourceId)
+      const targetKey = String(targetId)
+      const sourceVector = vectorById.get(sourceKey)
+      const targetVector = vectorById.get(targetKey)
+      const l2 = getL2Distance(sourceVector, targetVector)
+      if (!Number.isFinite(l2)) return
+      levelMap.set(`${sourceKey}|${targetKey}`, l2)
+      levelMap.set(`${targetKey}|${sourceKey}`, l2)
+    })
+  })
+  return perLevel
+}
+
+const pointToSegmentDistanceSq = (px, py, ax, ay, bx, by) => {
+  const abx = bx - ax
+  const aby = by - ay
+  const apx = px - ax
+  const apy = py - ay
+  const abLenSq = abx * abx + aby * aby
+  if (abLenSq === 0) return apx * apx + apy * apy
+  const t = Math.max(0, Math.min(1, (apx * abx + apy * aby) / abLenSq))
+  const cx = ax + t * abx
+  const cy = ay + t * aby
+  const dx = px - cx
+  const dy = py - cy
+  return dx * dx + dy * dy
+}
+
+const get2dDistance = (ax, ay, bx, by) => {
+  const dx = bx - ax
+  const dy = by - ay
+  return Math.sqrt(dx * dx + dy * dy)
+}
+
+const hideHopTooltip = () => {
+  hopTooltipEl.style.display = 'none'
+}
+
+const getCurrentHnswSearchView = () => {
+  const wrapper = containerEl.firstElementChild
+  return wrapper?.federView?.view ?? null
+}
+
+const attachHopHoverToActiveCanvas = () => {
+  const canvas = containerEl.querySelector('canvas')
+  if (!canvas) return
+  if (activeHoverCanvas && activeHoverMoveHandler && activeHoverLeaveHandler) {
+    activeHoverCanvas.removeEventListener('mousemove', activeHoverMoveHandler)
+    activeHoverCanvas.removeEventListener('mouseleave', activeHoverLeaveHandler)
+  }
+  activeHoverCanvas = canvas
+  activeHoverMoveHandler = (event) => {
+    const view = getCurrentHnswSearchView()
+    if (!view || !Array.isArray(view.searchLinksLevels) || !view.timer) {
+      hideHopTooltip()
+      return
+    }
+    const level = view.hoveredLevel
+    if (!(level >= 0) || !view.searchLinksLevels[level]) {
+      hideHopTooltip()
+      return
+    }
+    const id2node = view.id2node || {}
+    const t = Number(view.timer.currentT ?? 0)
+    const intraLevelTime = Number(view.viewParams?.searchIntraLevelTime ?? 0)
+    const thresholdPx = 10 * Number(view.viewParams?.canvasScale ?? 1)
+    const thresholdSq = thresholdPx * thresholdPx
+    let bestCandidate = null
+    let bestDistSq = Number.POSITIVE_INFINITY
+    view.searchLinksLevels[level].forEach((link) => {
+      const showTime = view.searchLinkShowTime?.[`link-${level}-${link.source}-${link.target}`]
+      if (!Number.isFinite(showTime) || showTime > t) return
+      const sourcePos = id2node[link.source]?.searchViewPosLevels?.[level]
+      const targetPos = id2node[link.target]?.searchViewPosLevels?.[level]
+      if (!sourcePos || !targetPos) return
+      const distSq = pointToSegmentDistanceSq(
+        event.offsetX,
+        event.offsetY,
+        sourcePos[0],
+        sourcePos[1],
+        targetPos[0],
+        targetPos[1]
+      )
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq
+        bestCandidate = link
+      }
+    })
+    if (!bestCandidate || bestDistSq > thresholdSq) {
+      hideHopTooltip()
+      return
+    }
+    const hopDistance = hopEuclideanByLevel[level]?.get(`${bestCandidate.source}|${bestCandidate.target}`)
+    const sourcePos = id2node[bestCandidate.source]?.searchViewPosLevels?.[level]
+    const targetPos = id2node[bestCandidate.target]?.searchViewPosLevels?.[level]
+    const projectedDistance = sourcePos && targetPos
+      ? get2dDistance(sourcePos[0], sourcePos[1], targetPos[0], targetPos[1])
+      : NaN
+    const isInProcess = Number.isFinite(intraLevelTime)
+      && Number.isFinite(view.searchLinkShowTime?.[`link-${level}-${bestCandidate.source}-${bestCandidate.target}`])
+      && (view.searchLinkShowTime[`link-${level}-${bestCandidate.source}-${bestCandidate.target}`] + intraLevelTime >= t)
+    const hopDistanceText = Number.isFinite(hopDistance) ? hopDistance.toFixed(4) : 'n/a'
+    const projectedDistanceText = Number.isFinite(projectedDistance) ? projectedDistance.toFixed(2) : 'n/a'
+    hopTooltipEl.textContent = `hop ${bestCandidate.source} -> ${bestCandidate.target} | l2 ${hopDistanceText} | 2d ${projectedDistanceText}${isInProcess ? ' (in-progress)' : ''}`
+    hopTooltipEl.style.left = `${event.clientX + 14}px`
+    hopTooltipEl.style.top = `${event.clientY + 12}px`
+    hopTooltipEl.style.display = 'block'
+  }
+  activeHoverLeaveHandler = () => {
+    hideHopTooltip()
+  }
+  canvas.addEventListener('mousemove', activeHoverMoveHandler)
+  canvas.addEventListener('mouseleave', activeHoverLeaveHandler)
+}
+
+const getSearchRecordsFromTargetId = async (targetId) => {
+  if (!feder) throw new Error('Index is not initialized.')
+  await feder.initFederPromise
+  const target = await feder.federIndex.getVectorById(targetId)
+  const t0 = performance.now()
+  const searchRecords = await feder.federIndex.getSearchRecords(target, {
+    ...feder.searchParams,
+    k: TOP_K_WORDS,
+  })
+  const searchMs = performance.now() - t0
+  return { searchRecords, searchMs }
+}
+
+const getSearchRecordsFromTargetVector = async (targetVector) => {
+  if (!feder) throw new Error('Index is not initialized.')
+  await feder.initFederPromise
+  const t0 = performance.now()
+  const searchRecords = await feder.federIndex.getSearchRecords(targetVector, {
+    ...feder.searchParams,
+    k: TOP_K_WORDS,
+  })
+  const searchMs = performance.now() - t0
+  return { searchRecords, searchMs }
+}
+
+const setTopKTrace = (contextWord, searchRecords) => {
+  topKContextLabel = `Query: ${contextWord}`
+  searchStepEvents = buildSearchStepEvents(searchRecords)
+  hopEuclideanByLevel = buildHopEuclideanLookup(searchRecords)
+  topKFinalResults = searchRecords.topkResults.slice(0, TOP_K_WORDS)
+  topKFrameRanks = []
+  frontierFrameRanks = []
+  currentTraceEvent = null
+  topKLastFrameIndex = -1
+  if (searchStepEvents.length > 0) {
+    const first = searchStepEvents[0]
+    currentTraceEvent = first
+    topkContextEl.textContent = `${topKContextLabel} (0%)`
+    frontierContextEl.textContent = 'Approximation from best known visited distances'
+    if (isAdvancedMode) renderStepReason(first, 0)
+    renderQueueTable(topkListEl, first.topk, new Map(), '#f3f4ff', 'topk')
+    if (isAdvancedMode) renderQueueTable(frontierListEl, first.frontier, new Map(), '#d4ecff', 'frontier')
+    topKFrameRanks = computeRankMap(first.topk)
+    frontierFrameRanks = computeRankMap(first.frontier)
+    topKLastFrameIndex = 0
+  } else {
+    topkContextEl.textContent = topKContextLabel
+    if (isAdvancedMode) {
+      stepReasonMetaEl.textContent = 'No search trace events'
+      stepReasonPrimaryEl.textContent = 'No progressive events available for this run.'
+      stepReasonWhyEl.textContent = ''
+      frontierContextEl.textContent = 'No frontier events'
+    }
+    renderQueueTable(topkListEl, topKFinalResults, new Map(), '#f3f4ff', 'topk')
+    if (isAdvancedMode) renderQueueTable(frontierListEl, [], new Map(), '#d4ecff', 'frontier')
+  }
+  applyAdvancedMode()
+}
+
+const renderTraceAtProgress = (p) => {
+  if (searchStepEvents.length === 0) return
+  const clamped = Math.max(0, Math.min(1, p))
+  const frameIndex = Math.min(
+    searchStepEvents.length - 1,
+    Math.floor(clamped * (searchStepEvents.length - 1))
+  )
+  if (frameIndex !== topKLastFrameIndex) {
+    const event = searchStepEvents[frameIndex]
+    currentTraceEvent = event
+    topkContextEl.textContent = `${topKContextLabel} (${Math.round(clamped * 100)}%)`
+    if (isAdvancedMode) renderStepReason(event, Math.round(clamped * 100))
+    renderQueueTable(topkListEl, event.topk, topKFrameRanks, '#f3f4ff', 'topk')
+    if (isAdvancedMode) renderQueueTable(frontierListEl, event.frontier, frontierFrameRanks, '#d4ecff', 'frontier')
+    topKFrameRanks = computeRankMap(event.topk)
+    frontierFrameRanks = computeRankMap(event.frontier)
+    topKLastFrameIndex = frameIndex
+  }
+  if (clamped >= 1) {
+    topkContextEl.textContent = topKContextLabel
+    renderQueueTable(topkListEl, topKFinalResults, topKFrameRanks, '#f3f4ff', 'topk')
+    topKFrameRanks = computeRankMap(topKFinalResults)
+  }
+}
+
+const prepareTopKTraceFromTargetId = async (targetId, contextWord) => {
+  const token = ++topKAnimationToken
+  topkContextEl.textContent = `Query: ${contextWord} (preparing...)`
+  topkListEl.innerHTML = ''
+  const { searchRecords, searchMs } = await getSearchRecordsFromTargetId(targetId)
+  if (token !== topKAnimationToken) return false
+  lastSearchLatencyMs = searchMs
+  renderLatencyStatus()
+  setTopKTrace(contextWord, searchRecords)
+  return true
+}
+
+const prepareTopKTraceFromTargetVector = async (targetVector, contextWord) => {
+  const token = ++topKAnimationToken
+  topkContextEl.textContent = `Query: ${contextWord} (preparing...)`
+  topkListEl.innerHTML = ''
+  const { searchRecords, searchMs } = await getSearchRecordsFromTargetVector(targetVector)
+  if (token !== topKAnimationToken) return false
+  lastSearchLatencyMs = searchMs
+  renderLatencyStatus()
+  setTopKTrace(contextWord, searchRecords)
+  return true
+}
+
+const updateFederViewportSize = () => {
+  const controlsHeight = controlsBarEl.getBoundingClientRect().height
+  if (!feder) return
+  feder.viewParams.width = Math.max(640, window.innerWidth - 24)
+  feder.viewParams.height = Math.max(360, window.innerHeight - controlsHeight - 24)
+}
+
+const populateWordAutocomplete = () => {
+  const uniqueQueries = Object.keys(wordToId)
+  const fragment = document.createDocumentFragment()
+  startWordList.innerHTML = ''
+  uniqueQueries.forEach((query) => {
+    const option = document.createElement('option')
+    option.value = query
+    fragment.appendChild(option)
+  })
+  startWordList.appendChild(fragment)
+}
+
+const renderZoom = () => {
+  zoomRootEl.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomScale})`
+  zoomLevelEl.textContent = `${Math.round(zoomScale * 100)}%`
+}
+
+const updateZoom = (nextZoom) => {
+  zoomScale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom))
+  renderZoom()
+}
+
+const zoomAtViewportPoint = (nextZoom, clientX, clientY) => {
+  const clampedZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom))
+  if (Math.abs(clampedZoom - zoomScale) < 1e-6) return
+  const rect = vizViewportEl.getBoundingClientRect()
+  const localX = clientX - rect.left
+  const localY = clientY - rect.top
+  const contentX = (localX - panX) / zoomScale
+  const contentY = (localY - panY) / zoomScale
+  panX = localX - contentX * clampedZoom
+  panY = localY - contentY * clampedZoom
+  zoomScale = clampedZoom
+  renderZoom()
+}
+
+const resetCamera = () => {
+  zoomScale = 1
+  panX = 0
+  panY = 0
+  renderZoom()
+}
+
+const runById = async (targetId, contextWord, showStatus = true) => {
+  if (!feder) return
+  updateFederViewportSize()
+  clearViz()
+  queryGeoPoint = getGeoPointForId(targetId)
+  if (showStatus) setStatus(`Starting from "${contextWord}".`)
+  setQueryTokenStatus([])
+  lastEmbeddingLatencyMs = null
+  lastEmbeddingRoundTripMs = null
+  renderLatencyStatus()
+  const isCurrentRun = await prepareTopKTraceFromTargetId(targetId, contextWord)
+  if (!isCurrentRun) return
+  feder.searchById(targetId)
+  ;[120, 500, 1200].forEach((ms) => {
+    setTimeout(attachHopHoverToActiveCanvas, ms)
+    setTimeout(applyLeftPanelMode, ms)
+  })
+}
+
+const runByVector = async (queryText, vector, showStatus = true) => {
+  if (!feder) return
+  updateFederViewportSize()
+  clearViz()
+  queryGeoPoint = null
+  if (showStatus) setStatus(`Starting from "${queryText}".`)
+  const isCurrentRun = await prepareTopKTraceFromTargetVector(vector, queryText)
+  if (!isCurrentRun) return
+  feder.search(vector, queryText)
+  ;[120, 500, 1200].forEach((ms) => {
+    setTimeout(attachHopHoverToActiveCanvas, ms)
+    setTimeout(applyLeftPanelMode, ms)
+  })
+  lastRun = { type: 'query', word: queryText, id: null, vector }
+}
+
+const fetchQueryEmbedding = async (queryText) => {
+  if (!embeddingServerOnline) {
+    throw new Error('Embedding server is not connected.')
+  }
+  const reqStartedAt = performance.now()
+  const response = await fetch(`${embeddingServerUrl}/embed`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: queryText }),
+  })
+  if (!response.ok) {
+    const bodyText = await response.text()
+    throw new Error(`Embedding request failed (${response.status}): ${bodyText}`)
+  }
+  const payload = await response.json()
+  const vector = payload?.embeddings?.[0]
+  const queryTokens = Array.isArray(payload?.query_tokens)
+    ? payload.query_tokens
+    : Array.isArray(payload?.tokens?.[0])
+      ? payload.tokens[0]
+      : []
+  setQueryTokenStatus(queryTokens)
+  lastEmbeddingLatencyMs = Number.isFinite(payload?.embed_ms) ? Number(payload.embed_ms) : null
+  lastEmbeddingRoundTripMs = performance.now() - reqStartedAt
+  renderLatencyStatus()
+  if (!Array.isArray(vector) || vector.length === 0) {
+    throw new Error('Embedding server returned no vector.')
+  }
+  if (indexVectorDim != null && vector.length !== indexVectorDim) {
+    throw new Error(`Embedding dim mismatch. Query dim=${vector.length}, index dim=${indexVectorDim}.`)
+  }
+  return vector
+}
+
+const connectEmbeddingServer = async (showStatus = true) => {
+  const rawUrl = embedServerUrlInput.value.trim()
+  if (!rawUrl) {
+    embeddingServerOnline = false
+    setEmbeddingServerStatus('server: off (indexed-only mode)')
+    return false
+  }
+  embeddingServerUrl = rawUrl.replace(/\/+$/, '')
+  try {
+    const response = await fetch(`${embeddingServerUrl}/health`)
+    if (!response.ok) throw new Error(`health check status ${response.status}`)
+    const payload = await response.json()
+    embeddingServerOnline = true
+    setEmbeddingServerStatus(`server: on (${payload?.model || 'ok'})`, false, true)
+    if (showStatus) setStatus('Embedding server connected. Free-text queries enabled.')
+    return true
+  } catch (error) {
+    embeddingServerOnline = false
+    setEmbeddingServerStatus('server: off (indexed-only mode)', true, false)
+    if (showStatus) setStatus('Embedding server unavailable. Using indexed-only mode.', true)
+    console.warn(error)
+    return false
+  }
+}
+
+const runByTextQuery = async (queryText, showStatus = true) => {
+  if (showStatus) setStatus(`Embedding query: "${queryText}"...`)
+  const vector = await fetchQueryEmbedding(queryText)
+  await runByVector(queryText, vector, false)
+}
+
+const runRandom = async (showStatus = true) => {
+  if (!feder) return
+  await feder.initFederPromise
+  setQueryTokenStatus([])
+  resetLatencyStatus()
+  const idCount = await feder.federIndex.getVectorsCount()
+  const randomId = Math.floor(Math.random() * idCount)
+  const randomWord = getWordById(randomId)
+  startWordInput.value = String(randomWord).toLowerCase()
+  if (showStatus) setStatus('Starting from a random result...')
+  await runById(randomId, randomWord, false)
+  lastRun = { type: 'random', word: randomWord, id: randomId }
+}
+
+const runFromWord = async (showStatus = true) => {
+  if (!feder) return
+  const rawInput = startWordInput.value.trim()
+  const lookupKey = rawInput.toLowerCase()
+  if (!lookupKey) {
+    if (showStatus) setStatus('Enter a query first.', true)
+    setQueryTokenStatus([])
+    return
+  }
+
+  if (lookupKey in wordToId) {
+    const wordId = wordToId[lookupKey]
+    await runById(wordId, rawInput, showStatus)
+    lastRun = { type: 'word', word: rawInput, id: wordId }
+    return
+  }
+
+  if (embeddingServerOnline) {
+    try {
+      await runByTextQuery(rawInput, showStatus)
+    } catch (error) {
+      console.error(error)
+      if (showStatus) setStatus(`Failed to run free-text query: ${error?.message || error}`, true)
+    }
+    return
+  }
+
+  if (showStatus) {
+    setQueryTokenStatus([])
+    setStatus(
+      `Query "${rawInput}" is outside loaded index values. Connect embedding server for free-text mode.`,
+      true
+    )
+  }
+}
+
+indexFileInput.addEventListener('change', async (event) => {
+  const file = event.target.files && event.target.files[0]
+  if (!file) return
+
+  if (selectedIndexFileUrl && selectedIndexFileUrl.startsWith('blob:')) {
+    URL.revokeObjectURL(selectedIndexFileUrl)
+  }
+  const fileUrl = URL.createObjectURL(file)
+  clearViz()
+  setStatus(`Loading index "${file.name}"...`)
+  try {
+    await initFederFromFilePath(fileUrl, file.name)
+    if (lastWordsLoad.ok) {
+      setStatus(`Loaded index "${file.name}".`)
+    } else {
+      setStatus(`Loaded index "${file.name}", but no matching word list found — labels may be wrong.`, true)
+    }
+    await runRandom(false)
+  } catch (error) {
+    setStatus(`Failed to load "${file.name}".`, true)
+    console.error(error)
+  }
+})
+
+startWordBtn.addEventListener('click', runFromWord)
+randomWordBtn.addEventListener('click', runRandom)
+embedServerConnectBtn.addEventListener('click', async () => {
+  await connectEmbeddingServer(true)
+})
+projectMethodSelect.addEventListener('change', async () => {
+  selectedProjectMethod = projectMethodSelect.value
+  await rerunCurrentWithNewProjection()
+})
+advancedModeToggle.addEventListener('change', () => {
+  isAdvancedMode = !!advancedModeToggle.checked
+  applyAdvancedMode()
+  if (currentTraceEvent && isAdvancedMode) {
+    renderStepReason(currentTraceEvent, Math.round((topKLastFrameIndex / Math.max(1, searchStepEvents.length - 1)) * 100))
+    renderQueueTable(frontierListEl, currentTraceEvent.frontier || [], frontierFrameRanks, '#d4ecff', 'frontier')
+  }
+})
+leftPanelToggleBtn.addEventListener('click', () => {
+  isLeftPanelCollapsed = !isLeftPanelCollapsed
+  applyLeftPanelMode()
+})
+zoomOutBtn.addEventListener('click', () => updateZoom(zoomScale - ZOOM_STEP))
+zoomInBtn.addEventListener('click', () => updateZoom(zoomScale + ZOOM_STEP))
+zoomResetBtn.addEventListener('click', resetCamera)
+startWordInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    runFromWord()
+  }
+})
+
+vizViewportEl.addEventListener('wheel', (event) => {
+  event.preventDefault()
+  const direction = event.deltaY < 0 ? 1 : -1
+  const step = direction > 0 ? (1 + ZOOM_STEP) : (1 - ZOOM_STEP)
+  zoomAtViewportPoint(zoomScale * step, event.clientX, event.clientY)
+}, { passive: false })
+
+vizViewportEl.addEventListener('mousedown', (event) => {
+  if (event.button !== 0) return
+  isPanning = true
+  panStartClientX = event.clientX
+  panStartClientY = event.clientY
+  panStartX = panX
+  panStartY = panY
+  vizViewportEl.style.cursor = 'grabbing'
+  event.preventDefault()
+})
+
+window.addEventListener('mousemove', (event) => {
+  if (!isPanning) return
+  const dx = event.clientX - panStartClientX
+  const dy = event.clientY - panStartClientY
+  panX = panStartX + dx
+  panY = panStartY + dy
+  renderZoom()
+})
+
+window.addEventListener('mouseup', () => {
+  if (!isPanning) return
+  isPanning = false
+  vizViewportEl.style.cursor = 'grab'
+})
+
+vizViewportEl.addEventListener('mouseleave', () => {
+  if (!isPanning) {
+    vizViewportEl.style.cursor = 'grab'
+  }
+})
+
+vizViewportEl.addEventListener('mouseenter', () => {
+  if (!isPanning) {
+    vizViewportEl.style.cursor = 'grab'
+  }
+})
+window.addEventListener('resize', () => {
+  updateFederViewportSize()
+  if (lastRun.type === 'query' && Array.isArray(lastRun.vector)) {
+    runByVector(lastRun.word, lastRun.vector, false)
+  } else if (lastRun.id != null) {
+    runById(lastRun.id, lastRun.word, false)
+  }
+})
+
+renderZoom()
+applyAdvancedMode()
+applyLeftPanelMode()
+await initFederFromFilePath('hnsw_index_cities_geonames_8000.bin', 'hnsw_index_cities_geonames_8000.bin')
+await connectEmbeddingServer(false)
+updateFederViewportSize()
+runRandom()
+
+</script>
+
+</html>
