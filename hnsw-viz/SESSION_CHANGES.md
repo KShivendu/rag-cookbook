@@ -402,3 +402,23 @@ This file captures what was changed in recent agent sessions so you don't have t
   dataset -> report "not available" cleanly.)
 - Convention unchanged: large embedding `.bin` + large dataset `.js/.json` stay
   local/regenerable; the small geo `.bin`, scripts, and meta are tracked.
+
+## Session update (latest - Modal GPU embedding)
+
+- `build_hnsw_mixedbread.py` extended with a `--modal [--gpu A10G]` path: runs
+  the embedding on a Modal GPU (FastEmbed-gpu, same model/library as the local
+  path and the query-time embed_server, so index/query vectors stay consistent),
+  returns the vectors, and builds the HNSW index locally.
+  - Image: `nvidia/cuda:12.3.2-cudnn9-runtime` + `onnxruntime-gpu==1.22.0`
+    (newer ORT needs CUDA 13) + `fastembed-gpu`. hnswlib is NOT installed in the
+    image (it compiles from source) — index build happens locally.
+  - Heavy imports (hnswlib/fastembed/tqdm) are lazy so the module imports
+    cleanly when Modal loads it inside the GPU container.
+  - Used it to build `hnsw_index_cities_popular_30000.bin` (30k×1024) in ~3 min
+    vs ~20 min locally. Run: `python build_hnsw_mixedbread.py --input
+    cities_popular_30000.json --output-index hnsw_index_cities_popular_30000.bin --modal`.
+- `map_viz_gl.html`: `fetchIndexWithProgress` now cache-busts the index fetch
+  (`?ts=` + `no-store`) so a 404 cached while an index was still building is
+  never reused.
+- Verified: default (Popular 30k + Embedding) — "Bengaluru" -> Udupi/Kolkata/
+  Manipal etc.; geographic source -> true nearby cities.

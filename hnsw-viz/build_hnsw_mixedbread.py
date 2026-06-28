@@ -20,13 +20,71 @@ import time
 from pathlib import Path
 from typing import List
 
-import hnswlib
 import numpy as np
-from fastembed import TextEmbedding
-from tqdm import tqdm
+
+# NOTE: hnswlib / fastembed / tqdm are imported lazily inside the functions
+# that use them. This keeps the module importable in the Modal GPU container
+# (which only has fastembed-gpu + numpy) when Modal imports it to run the
+# remote embed function — top-level imports would otherwise run remotely.
 
 
 DEFAULT_MODEL = "mixedbread-ai/mxbai-embed-large-v1"
+
+
+# ---------------------------------------------------------------------------
+# Optional Modal (GPU) path. Same FastEmbed model as the local path / the
+# query-time embed_server, so index vectors and query vectors stay consistent.
+# Activated with `--modal`; defined only if `modal` is importable.
+# ---------------------------------------------------------------------------
+try:
+    import modal  # type: ignore
+
+    _modal_app = modal.App("hnsw-viz-embed")
+    # GPU embedding only (no hnswlib here — it compiles from source and the
+    # index build is cheap, so we do it locally). fastembed-gpu + numpy are
+    # wheels; the CUDA runtime image provides the libs onnxruntime-gpu needs.
+    _modal_image = (
+        modal.Image.from_registry(
+            "nvidia/cuda:12.3.2-cudnn9-runtime-ubuntu22.04", add_python="3.11"
+        )
+        # onnxruntime-gpu 1.27 needs CUDA 13; pin to a CUDA-12 build that
+        # matches the cuda:12.3 image (cuDNN 9).
+        .pip_install("onnxruntime-gpu==1.22.0", "fastembed-gpu", "numpy")
+    )
+
+    @_modal_app.function(gpu="A10G", image=_modal_image, timeout=3600)
+    def _modal_embed(words: list, model: str, batch_size: int):
+        """Embed on GPU; return raw float32 vector bytes + shape."""
+        from fastembed import TextEmbedding
+        import numpy as np
+
+        embedder = TextEmbedding(model_name=model, cuda=True)
+        vectors = np.array(
+            list(embedder.embed(words, batch_size=batch_size)), dtype=np.float32
+        )
+        n, dim = vectors.shape
+        return vectors.tobytes(), int(n), int(dim)
+
+    _HAS_MODAL = True
+except ImportError:
+    _HAS_MODAL = False
+
+
+def build_on_modal(words: List[str], args, out_index: Path) -> None:
+    if not _HAS_MODAL:
+        raise SystemExit("Modal not installed. Run: pip install modal  (and `modal setup`).")
+    print(f"Embedding {len(words)} words on Modal GPU ({args.gpu}, model={args.model})…")
+    t0 = time.perf_counter()
+    fn = _modal_embed.with_options(gpu=args.gpu)
+    with modal.enable_output(), _modal_app.run():
+        buf, n, dim = fn.remote(words, args.model, args.batch_size)
+    vectors = np.frombuffer(buf, dtype=np.float32).reshape(n, dim)
+    print(f"Embedded on Modal in {time.perf_counter() - t0:.1f}s; shape={vectors.shape}")
+    build_hnsw(
+        vectors=vectors, out_index=out_index, space=args.space,
+        m=args.m, ef_construction=args.ef_construction, ef_search=args.ef_search,
+    )
+    print(f"Wrote HNSW index (Modal-embedded, built locally): {out_index}")
 
 
 def parse_args() -> argparse.Namespace:
@@ -99,6 +157,16 @@ def parse_args() -> argparse.Namespace:
         default="l2",
         help="HNSW distance space (default: l2)",
     )
+    parser.add_argument(
+        "--modal",
+        action="store_true",
+        help="Run embedding + index build on Modal GPU instead of locally (much faster).",
+    )
+    parser.add_argument(
+        "--gpu",
+        default="A10G",
+        help="Modal GPU type when --modal is set (default: A10G). E.g. T4, A10G, L4, A100.",
+    )
     return parser.parse_args()
 
 
@@ -162,6 +230,9 @@ def embed_words(
     threads: int | None,
     cache_dir: str | None,
 ) -> np.ndarray:
+    from fastembed import TextEmbedding
+    from tqdm import tqdm
+
     effective_threads = threads
     if effective_threads is None:
         cpu_count = os.cpu_count() or 1
@@ -217,6 +288,8 @@ def build_hnsw(
     ef_construction: int,
     ef_search: int,
 ) -> None:
+    import hnswlib
+
     num_elements, dim = vectors.shape
     index = hnswlib.Index(space=space, dim=int(dim))
     index.init_index(
@@ -240,24 +313,27 @@ def main() -> None:
     words = load_words(input_path)
     print(f"Loaded {len(words)} words from {input_path}")
 
-    vectors = embed_words(
-        words,
-        model=args.model,
-        batch_size=args.batch_size,
-        threads=args.threads,
-        cache_dir=args.cache_dir,
-    )
-    print(f"Embedding shape: {vectors.shape}")
+    if args.modal:
+        build_on_modal(words, args, output_index)
+    else:
+        vectors = embed_words(
+            words,
+            model=args.model,
+            batch_size=args.batch_size,
+            threads=args.threads,
+            cache_dir=args.cache_dir,
+        )
+        print(f"Embedding shape: {vectors.shape}")
 
-    build_hnsw(
-        vectors=vectors,
-        out_index=output_index,
-        space=args.space,
-        m=args.m,
-        ef_construction=args.ef_construction,
-        ef_search=args.ef_search,
-    )
-    print(f"Wrote HNSW index: {output_index}")
+        build_hnsw(
+            vectors=vectors,
+            out_index=output_index,
+            space=args.space,
+            m=args.m,
+            ef_construction=args.ef_construction,
+            ef_search=args.ef_search,
+        )
+        print(f"Wrote HNSW index: {output_index}")
 
     if output_words_js:
         geo = None
