@@ -382,3 +382,23 @@ This file captures what was changed in recent agent sessions so you don't have t
 - Removed the throwaway separate `geoclip_server.py` (folded into embed_server).
 - Local deps added for the encoder: torch (CPU) + geoclip; pinned transformers<5.
 
+
+## Session update (latest - popular-cities dataset)
+
+- Problem: the `cities_geonames_*` sets are random/stratified samples of a
+  parquet with no population, so famous cities (Bangalore, etc.) were usually
+  absent (only ~1 "Bengaluru" row in 168k -> rarely sampled).
+- Fix (new data only, nothing existing changed): `build_popular_cities.py`
+  builds from GeoNames `cities15000` (every city with population > 15,000),
+  ranked by population. Lookups: `admin1CodesASCII.txt` (state), `countryInfo.txt`
+  (country). Downloads cached in `geonames_src/`.
+  - Output: `cities_popular_30000.{js,json,geo.json,meta.json}` (top 30k by pop;
+    population range ~17.6k .. 24.9M). Shanghai/Beijing/Mumbai/Delhi/Tokyo/
+    London/Bengaluru all present and first in the autocomplete.
+  - Indexes: `hnsw_index_geo_popular_30000.bin` (geo) and
+    `hnsw_index_cities_popular_30000.bin` (embedding, mxbai).
+- `map_viz_gl.html`: added "Popular 30k (by population)" as a Dataset option and
+  made it the default; 8k/50k kept. (geoclip/random indexes not built for this
+  dataset -> report "not available" cleanly.)
+- Convention unchanged: large embedding `.bin` + large dataset `.js/.json` stay
+  local/regenerable; the small geo `.bin`, scripts, and meta are tracked.

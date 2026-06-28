@@ -99,7 +99,8 @@
       <a class="navlink" href="./map_viz_ivf.html">IVF →</a>
       <label>Dataset:
         <select id="dataset-select" style="background:#0c1326;border:1px solid #23335c;color:#e7f0ff;padding:6px 8px;border-radius:6px;">
-          <option value="8000" selected>Geonames 8k</option>
+          <option value="popular30000" selected>Popular 30k (by population)</option>
+          <option value="8000">Geonames 8k</option>
           <option value="50000">Geonames 50k</option>
         </select>
       </label>
@@ -164,6 +165,9 @@
     // Each dataset bundles a names/geo module plus an embedding + geographic
     // index (all row-aligned). Words are imported dynamically on dataset change.
     const DATASETS = {
+      'popular30000': { label: 'Popular 30k (by population)', words: './cities_popular_30000.js',
+        embed: 'hnsw_index_cities_popular_30000.bin', geo: 'hnsw_index_geo_popular_30000.bin',
+        geoclip: 'hnsw_index_geoclip_popular_30000.bin', random: 'hnsw_index_random_popular_30000.bin' },
       '50000': { label: 'Geonames 50k', words: './cities_geonames_50000.js',
         embed: 'hnsw_index_cities_geonames_50000.bin', geo: 'hnsw_index_geo_50000.bin',
         geoclip: 'hnsw_index_geoclip_50000.bin', random: 'hnsw_index_random_50000.bin' },

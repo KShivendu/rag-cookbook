@@ -1,0 +1,7 @@
+{
+  "rows": 30000,
+  "source": "geonames cities15000 (population > 15000), ranked by population",
+  "min_population": 17634,
+  "max_population": 24874500,
+  "template": "city, state, country"
+}
