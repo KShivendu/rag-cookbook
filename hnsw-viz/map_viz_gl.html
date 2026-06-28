@@ -358,7 +358,7 @@
 
       // top-k DOM markers only at the end
       if (progress >= 0.999 && topkMarkers.length === 0)
-        trace.topk.forEach((t, i) => { if (lonlat(t.id)) topkMarkers.push(makeMarker(t.id, 'topk', '#F36E4B', `${i + 1}. ${(mediaUrls[t.id] || '').split(',')[0]}`)) })
+        trace.topk.forEach((t) => { if (t.rank !== 0 && lonlat(t.id)) topkMarkers.push(makeMarker(t.id, 'topk', '#F36E4B', `${t.rank}. ${(mediaUrls[t.id] || '').split(',')[0]}`)) })
       else if (progress < 0.999 && topkMarkers.length) { topkMarkers.forEach(m => m.remove()); topkMarkers = [] }
 
       const r = reasonText(events[eventIdx])
@@ -377,10 +377,11 @@
       const tgt = trace.targetLngLat || (trace.targetId != null ? lonlat(trace.targetId) : null)
       document.querySelector('#topk-ctx').textContent = `Query: ${trace.queryLabel}`
       body.innerHTML = ''
-      trace.topk.forEach((t, i) => {
+      trace.topk.forEach((t) => {
         const geo = tgt ? haversineKm(tgt, lonlat(t.id)) : null
         const tr = document.createElement('tr')
-        tr.innerHTML = `<td>${i + 1}</td><td>${mediaUrls[t.id] || '#' + t.id}</td>` +
+        if (t.rank === 0) tr.style.color = '#9fb2d0'  // the self-match (query itself)
+        tr.innerHTML = `<td>${t.rank}</td><td>${mediaUrls[t.id] || '#' + t.id}</td>` +
           `<td class="dist">${Number.isFinite(t.dis) ? t.dis.toFixed(4) : '—'}</td>` +
           `<td class="geo">${geo == null ? '—' : Math.round(geo)}</td>`
         body.appendChild(tr)
@@ -515,10 +516,14 @@
     }
     const startTrace = (sr, targetId, queryLabel, targetLngLat = null) => {
       const events = buildSearchStepEvents(sr)
-      // exclude the query city from its own results (self-match is trivial)
-      const topk = (sr.topkResults || []).filter(t => targetId == null || String(t.id) !== String(targetId)).slice(0, TOP_K)
-      trace = { events, greedy: buildGreedyPath(sr, events, targetId), visited: buildVisitedOrder(events),
-        targetId, targetLngLat, topk: topk.map(t => ({ id: t.id, dis: t.dis })), queryLabel }
+      // keep the self-match but label it rank 0; neighbors get 1..k
+      let nbr = 1
+      const topk = (sr.topkResults || []).slice(0, TOP_K + 1).map(t => {
+        const isSelf = targetId != null && String(t.id) === String(targetId)
+        return { id: t.id, dis: t.dis, rank: isSelf ? 0 : nbr++ }
+      })
+      trace = { events, greedy: buildGreedyPath(sr, events), visited: buildVisitedOrder(events),
+        targetId, targetLngLat, topk, queryLabel }
       clearCityMarkers()
       const tll = targetLngLat || (targetId != null ? lonlat(targetId) : null)
       if (tll) {
