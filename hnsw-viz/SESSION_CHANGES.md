@@ -366,3 +366,19 @@ This file captures what was changed in recent agent sessions so you don't have t
   intrinsic dim rises. geo (~2) and GeoCLIP (~2) are low-dim controls; random is
   worst-case. (Items 2-3: seed-toggle + control framing still TODO.)
 
+## Session update (latest - GeoCLIP coordinate queries + consolidated server)
+
+- `embed_server.py` now serves BOTH models in one process: `/embed` (mxbai text
+  -> 1024-d, fastembed) and **`/encode`** (GeoCLIP location -> 512-d). The encoder
+  is loaded standalone (bypasses `geoclip/__init__`, which imports the CLIP image
+  side -> transformers -> a broken torchvision in this venv); verified it matches
+  the built geoclip index exactly (cos=1.0). Run: `--host 0.0.0.0 --port 8766`.
+  (Aside: Modal never hit this because its image was a clean compatible install.)
+- GeoCLIP mode now queries **arbitrary coordinates directly** (click or typed
+  "lat, lon") via `/encode` — no more snapping to the nearest city. Verified:
+  click in the Sahara -> GeoCLIP neighbors are Saharan towns (Fada/Zouar/Agadez).
+  Falls back to nearest-city snap if `/encode` is unavailable. (embed/random
+  clicks still snap to nearest city; geo uses the exact coord as before.)
+- Removed the throwaway separate `geoclip_server.py` (folded into embed_server).
+- Local deps added for the encoder: torch (CPU) + geoclip; pinned transformers<5.
+

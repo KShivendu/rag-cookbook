@@ -146,8 +146,8 @@
         </table>
         <div id="legend">
           <div><span class="sw" style="background:#A7B0C0"></span>visited city</div>
-          <div><span class="sw" style="background:#9D4EDD"></span>L2 hub (always shown)</div>
-          <div><span class="sw" style="background:#52B788"></span>L3 hub (always shown)</div>
+          <div><span class="sw" style="background:#9D4EDD"></span>L2 hub <span id="l2-count"></span></div>
+          <div><span class="sw" style="background:#52B788"></span>L3 hub <span id="l3-count"></span></div>
           <div id="legend-levels"></div>
           <div><span class="sw" style="background:#FFFFFF"></span>query target</div>
           <div><span class="sw" style="background:#F36E4B"></span>top-K result</div>
@@ -428,6 +428,11 @@
       // always-on L2/L3 hubs
       if (map.getSource('hubs')) map.getSource('hubs').setData(fc(
         geoCoords.map((g, i) => (g && topLevelOf(i) >= 2) ? cityFeature(i) : null).filter(Boolean)))
+      // legend counts (by displayed color: purple = top level 2, green = top level >= 3)
+      let l2 = 0, l3 = 0
+      if (nodeLevels) for (const k in nodeLevels) { const lvl = nodeLevels[k]; if (lvl >= 3) l3++; else if (lvl === 2) l2++ }
+      document.querySelector('#l2-count').textContent = `(${l2})`
+      document.querySelector('#l3-count').textContent = `(${l3})`
     }
     // index-download progress bar
     const dlBar = document.querySelector('#dl-bar')
@@ -492,7 +497,8 @@
       rebuildAllCities()
       if (lastRun?.type === 'id') await runByTargetId(lastRun.id)
       else if (lastRun?.type === 'latlon' && sourceKind() === 'geo') await runByLatLon(lastRun.lat, lastRun.lon)
-      else if (lastRun?.type === 'vector' && sourceKind() === 'embed') await runByVector(lastRun.vector, lastRun.label)
+      else if (lastRun?.type === 'geocoord' && sourceKind() === 'geoclip') await runByGeoclipCoord(lastRun.lat, lastRun.lon)
+      else if (lastRun?.type === 'vector' && sourceKind() === 'embed') await runByVector(lastRun.vector, lastRun.label, lastRun.targetLL)
       else await runByTargetId(Math.floor(Math.random() * mediaUrls.length))
     }
     // Load a dataset's names/geo module, rebuild the autocomplete, then load
@@ -543,11 +549,28 @@
       const qi = document.querySelector('#query-input'); if (qi) qi.value = mediaUrls[id] || ''
       setStatus(`[${sourceKind()}] Search from "${mediaUrls[id]}" (${rec.searchRecords.length} levels).`)
     }
-    const runByVector = async (vector, label) => {
-      lastRun = { type: 'vector', vector, label }
+    const runByVector = async (vector, label, targetLL = null) => {
+      lastRun = { type: 'vector', vector, label, targetLL }
       const rec = await feder.federIndex.getSearchRecords(vector, { k: TOP_K + 1, ef: Math.max(16, TOP_K) })
-      startTrace(rec, null, label)
+      startTrace(rec, null, label, targetLL)
       setStatus(`Search for "${label}".`)
+    }
+    // GeoCLIP: encode an arbitrary coordinate via the server (/encode) and search
+    // it in GeoCLIP space (no snapping). Falls back to nearest city if unavailable.
+    const runByGeoclipCoord = async (lat, lon) => {
+      const url = document.querySelector('#embed-url').value.trim()
+      try {
+        const d = await (await fetch(`${url}/encode`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lat, lon }) })).json()
+        if (!d.ok) throw new Error(d.error || 'encode failed')
+        await runByVector(d.vector, `(${lat.toFixed(3)}, ${lon.toFixed(3)})`, [lon, lat])
+        lastRun = { type: 'geocoord', lat, lon }
+        const qi = document.querySelector('#query-input'); if (qi) qi.value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`
+        setStatus(`[geoclip] GeoCLIP @ (${lat.toFixed(3)}, ${lon.toFixed(3)}).`)
+      } catch (e) {
+        const hit = nearestCityId(lat, lon)
+        if (hit) { setStatus(`GeoCLIP encode unavailable (${e.message}) — snapped to ${mediaUrls[hit.id]}.`, true); await runByTargetId(hit.id) }
+        else setStatus(`GeoCLIP encode failed: ${e.message}`, true)
+      }
     }
     // Search from an arbitrary point (typed coords or a map/globe click). Only
     // valid for the geographic source (lat/lon -> 3D unit-sphere vector).
@@ -571,8 +594,14 @@
       }
       const id = wordToId[q.toLowerCase()]
       if (id != null) { await runByTargetId(id); return }  // works for embed/geoclip/random (stored vector)
-      if (sourceKind() === 'geoclip' || sourceKind() === 'random') {
-        setStatus(`${sourceKind() === 'random' ? 'Random' : 'GeoCLIP'} source: pick an indexed city or click the map.`, true)
+      if (sourceKind() === 'geoclip') {
+        const ll = parseLatLon(q)
+        if (ll) { await runByGeoclipCoord(ll[1], ll[0]); return }
+        setStatus('GeoCLIP source: pick a city, enter "lat, lon", or click the map.', true)
+        return
+      }
+      if (sourceKind() === 'random') {
+        setStatus('Random source: pick an indexed city or click the map.', true)
         return
       }
       // embedding source: free text via the embed server
@@ -589,7 +618,8 @@
       const k = sourceKind()
       document.querySelector('#query-input').placeholder =
         k === 'geo' ? 'lat, lon  ·  or city  ·  or click the map'
-        : (k === 'geoclip' || k === 'random') ? 'city  ·  or click the map (snaps to nearest city)'
+        : k === 'geoclip' ? 'lat, lon  ·  or city  ·  or click the map'
+        : k === 'random' ? 'city  ·  or click the map (snaps to nearest city)'
         : 'city / free text  ·  or click the map (snaps to nearest city)'
       // click works in every mode now (geo = exact coord; others = nearest city)
       map.getCanvas().style.cursor = 'crosshair'
@@ -629,6 +659,7 @@
       if (!feder) return
       const { lat, lng } = e.lngLat
       if (sourceKind() === 'geo') { runByLatLon(lat, lng); return }
+      if (sourceKind() === 'geoclip') { runByGeoclipCoord(lat, lng); return }
       const hit = nearestCityId(lat, lng)
       if (!hit) { setStatus('No indexed city near that point.', true); return }
       setStatus(`Nearest city ${Math.round(hit.km)} km away — querying "${mediaUrls[hit.id]}"…`)
