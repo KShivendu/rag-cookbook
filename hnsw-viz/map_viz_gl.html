@@ -266,13 +266,16 @@
       })
       return events
     }
-    const buildGreedyPath = (sr, events) => {
+    const buildGreedyPath = (sr, events, excludeId = null) => {
       const total = sr?.searchRecords?.length ?? 1
       const entryId = sr?.searchRecords?.[0]?.[0]?.[0]
+      const ex = excludeId != null ? String(excludeId) : null
       const nodes = [], seen = new Set()
       if (entryId != null) { nodes.push({ id: String(entryId), eventIndex: 0, level: total - 1 }); seen.add(String(entryId)) }
       events.forEach((e, i) => { if (e.eventType === 'update_best' && !seen.has(e.targetId)) { nodes.push({ id: e.targetId, eventIndex: i, level: e.level }); seen.add(e.targetId) } })
-      return nodes.filter(n => lonlat(n.id))
+      // drop the self-match (a city queried by its own vector is trivially its own
+      // nearest — keeping it makes the path end back at the query point)
+      return nodes.filter(n => n.id !== ex && lonlat(n.id))
     }
     const buildVisitedOrder = (events) => {
       const order = [], seen = new Set()
@@ -512,8 +515,10 @@
     }
     const startTrace = (sr, targetId, queryLabel, targetLngLat = null) => {
       const events = buildSearchStepEvents(sr)
-      trace = { events, greedy: buildGreedyPath(sr, events), visited: buildVisitedOrder(events),
-        targetId, targetLngLat, topk: (sr.topkResults || []).slice(0, TOP_K).map(t => ({ id: t.id, dis: t.dis })), queryLabel }
+      // exclude the query city from its own results (self-match is trivial)
+      const topk = (sr.topkResults || []).filter(t => targetId == null || String(t.id) !== String(targetId)).slice(0, TOP_K)
+      trace = { events, greedy: buildGreedyPath(sr, events, targetId), visited: buildVisitedOrder(events),
+        targetId, targetLngLat, topk: topk.map(t => ({ id: t.id, dis: t.dis })), queryLabel }
       clearCityMarkers()
       const tll = targetLngLat || (targetId != null ? lonlat(targetId) : null)
       if (tll) {
@@ -527,7 +532,7 @@
     const runByTargetId = async (id) => {
       lastRun = { type: 'id', id }
       const target = await feder.federIndex.getVectorById(id)
-      const rec = await feder.federIndex.getSearchRecords(target, { k: TOP_K, ef: Math.max(16, TOP_K) })
+      const rec = await feder.federIndex.getSearchRecords(target, { k: TOP_K + 1, ef: Math.max(16, TOP_K) })
       startTrace(rec, id, mediaUrls[id] || `#${id}`)
       // reflect the resolved full location in the query box
       const qi = document.querySelector('#query-input'); if (qi) qi.value = mediaUrls[id] || ''
@@ -535,7 +540,7 @@
     }
     const runByVector = async (vector, label) => {
       lastRun = { type: 'vector', vector, label }
-      const rec = await feder.federIndex.getSearchRecords(vector, { k: TOP_K, ef: Math.max(16, TOP_K) })
+      const rec = await feder.federIndex.getSearchRecords(vector, { k: TOP_K + 1, ef: Math.max(16, TOP_K) })
       startTrace(rec, null, label)
       setStatus(`Search for "${label}".`)
     }
@@ -543,7 +548,7 @@
     // valid for the geographic source (lat/lon -> 3D unit-sphere vector).
     const runByLatLon = async (lat, lon) => {
       lastRun = { type: 'latlon', lat, lon }
-      const rec = await feder.federIndex.getSearchRecords(latLonToXyz(lat, lon), { k: TOP_K, ef: Math.max(16, TOP_K) })
+      const rec = await feder.federIndex.getSearchRecords(latLonToXyz(lat, lon), { k: TOP_K + 1, ef: Math.max(16, TOP_K) })
       startTrace(rec, null, `(${lat.toFixed(3)}, ${lon.toFixed(3)})`, [lon, lat])
       const qi = document.querySelector('#query-input'); if (qi) qi.value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`
       setStatus(`[geo] Search from (${lat.toFixed(3)}, ${lon.toFixed(3)}) (${rec.searchRecords.length} levels).`)
