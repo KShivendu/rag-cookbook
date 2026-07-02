@@ -422,3 +422,24 @@ This file captures what was changed in recent agent sessions so you don't have t
   never reused.
 - Verified: default (Popular 30k + Embedding) — "Bengaluru" -> Udupi/Kolkata/
   Manipal etc.; geographic source -> true nearby cities.
+
+## Session update (latest - semantic atlas + traversal)
+
+- New "semantic map" mode: cities placed by the 2D UMAP projection of their
+  1024-d mxbai embeddings (not geography), clustered into 16 "countries" and
+  LLM-labeled — a mixture of token_map.html (atlas) and map_viz_gl.html
+  (search + HNSW traversal).
+- `build_semantic_map.py` (new): extracts embeddings from
+  hnsw_index_cities_geonames_8000.bin, UMAP (cosine) → robust-scaled lng/lat
+  window, KMeans(16) in the 2D map space (contiguous territories), MMR-samples
+  ~40 diverse cities/cluster and names each via `claude -p` (hardened parse +
+  retry + dominant-country fallback). Output: semantic_map_8000.json.
+- `semantic_map.html` (new): maplibre blank style; Voronoi mosaic filled per
+  country (fill-antialias off → solid territories) + turf-dissolved country
+  borders + DOM country labels (zoom LOD). City search (autocomplete + free
+  text via embed server) and click-to-traverse run the HNSW greedy walk across
+  the semantic space (per-level colored arcs, visited/head/target/top-K).
+  Globe default + flat toggle. Vendored vendor/turf.min.js. Linked from
+  map_viz_gl.html ("Semantic atlas →").
+- 16 labels e.g.: Latin America, Anglophone countries, Iberian & Lusophone,
+  Central/Eastern Europe, Middle East / South Asia, Nordic, China, Japan.

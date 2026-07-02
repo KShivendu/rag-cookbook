@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Semantic atlas of cities + HNSW traversal (maplibre)</title>
+  <link href="./vendor/maplibre-gl.css" rel="stylesheet" />
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: #05070f; color: #d7e5ff;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    #app { display: flex; flex-direction: column; height: 100vh; }
+    #controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+      padding: 10px 14px; border-bottom: 1px solid #16213f; background: #070b18; z-index: 5; }
+    #controls label { font-size: 13px; color: #9fb2d0; display: inline-flex; align-items: center; gap: 6px; }
+    #controls input[type=text] { background: #0c1326; border: 1px solid #23335c; color: #e7f0ff;
+      padding: 6px 8px; border-radius: 6px; min-width: 230px; }
+    #controls button { background: #14315f; border: 1px solid #2d65ff; color: #dce9ff;
+      padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+    #controls button:hover { background: #1b3f7a; }
+    #controls button.secondary { background: #11203b; border-color: #2a3f6b; }
+    #controls a.navlink { font-size: 12px; color: #7fa8e0; text-decoration: none;
+      border: 1px solid #2a3f6b; padding: 6px 10px; border-radius: 6px; }
+    #status { font-size: 12px; color: #8aa0c6; margin-left: 4px; }
+    #status.error { color: #ff8a8a; }
+    #stage { position: relative; flex: 1; }
+    #map { position: absolute; inset: 0; }
+    .maplibregl-ctrl-attrib, .maplibregl-ctrl-logo { display: none !important; }
+    .clabel { pointer-events: none; white-space: nowrap; font-weight: 700; letter-spacing: .4px;
+      color: #f2f6ff; text-shadow: 0 0 4px #000, 0 0 9px #000, 0 1px 2px #000; text-transform: uppercase; }
+    .city-marker { display: flex; align-items: center; gap: 4px; pointer-events: none; white-space: nowrap; }
+    .city-marker .dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid #05070f; }
+    .city-marker .lbl { font-size: 10px; color: #ffd9c9; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+    .city-marker.target .lbl { color: #fff; font-size: 11px; }
+    .maplibregl-popup.hov-popup .maplibregl-popup-content { background: #0c1326; color: #e7f0ff;
+      border: 1px solid #2d65ff; border-radius: 6px; font-size: 12px; padding: 6px 9px; line-height: 1.5;
+      box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+    .maplibregl-popup.hov-popup .maplibregl-popup-tip { display: none; }
+    #panel { position: absolute; top: 12px; right: 12px; width: 260px; max-height: calc(100% - 24px);
+      overflow: auto; background: rgba(8,14,30,.92); border: 1px solid #1c2c50; border-radius: 8px;
+      padding: 12px 14px; font-size: 12px; backdrop-filter: blur(4px); z-index: 4; }
+    #panel h3 { margin: 0 0 6px; font-size: 13px; color: #e7f0ff; }
+    #panel .ctx { color: #8aa0c6; margin-bottom: 8px; line-height: 1.4; }
+    #panel table { width: 100%; border-collapse: collapse; }
+    #panel th, #panel td { text-align: left; padding: 2px 4px; font-weight: 400; }
+    #panel th { color: #6f86ad; border-bottom: 1px solid #1c2c50; }
+    #panel td.dist { text-align: right; font-variant-numeric: tabular-nums; color: #9fc7ff; }
+    #legend { margin-top: 10px; color: #8aa0c6; line-height: 1.6; max-height: 34vh; overflow: auto; }
+    #legend .row { display: flex; align-items: center; gap: 6px; }
+    #legend .sw { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; }
+    #timeline { display: flex; align-items: center; gap: 8px; }
+    #scrub { width: 150px; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="controls">
+      <a class="navlink" href="./map_viz_gl.html">← Geo map</a>
+      <strong style="font-size:13px;color:#cfe0ff;">Semantic atlas</strong>
+      <label>City:
+        <input id="query-input" type="text" list="query-list" placeholder="search a city — or free text" />
+        <datalist id="query-list"></datalist>
+      </label>
+      <button id="run-btn">Traverse</button>
+      <button id="random-btn" class="secondary">Random</button>
+      <span style="width:1px;height:22px;background:#1c2c50;"></span>
+      <div id="timeline">
+        <button id="play-btn" class="secondary">⏸</button>
+        <input id="scrub" type="range" min="0" max="1000" value="0" />
+        <label>Speed <input id="speed" type="range" min="0.25" max="4" step="0.25" value="1" style="width:80px;" /></label>
+      </div>
+      <button id="proj-btn" class="secondary">🗺 Flat</button>
+      <button id="reset-view-btn" class="secondary">Reset</button>
+      <label><input id="regions-toggle" type="checkbox" checked /> Regions</label>
+      <label>Embed <input id="embed-url" type="text" value="http://127.0.0.1:8766" style="min-width:150px;" /></label>
+      <span id="status">loading…</span>
+    </div>
+    <div id="stage">
+      <div id="map"></div>
+      <div id="panel">
+        <h3>Traversal</h3>
+        <div id="step-readout" class="ctx">Search a city (or click Random) to animate the HNSW walk across semantic space.</div>
+        <h3 style="margin-top:8px;">Top-K</h3>
+        <table><thead><tr><th>#</th><th>City</th><th class="dist">Dist</th></tr></thead><tbody id="topk-body"></tbody></table>
+        <div id="legend"><h3 style="margin-top:10px;">Semantic countries</h3><div id="legend-rows"></div>
+          <div id="level-legend" style="margin-top:6px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./vendor/maplibre-gl.js"></script>
+  <script src="./vendor/d3.v7.min.js"></script>
+  <script src="./vendor/turf.min.js"></script>
+  <script type="module">
+    const { Feder } = await import(`./vendor/feder-local.js?ts=${Date.now()}`)
+    const INDEX_FILE = 'hnsw_index_cities_geonames_8000.bin'
+    const TOP_K = 10
+    const LEVEL_COLORS = ['#FFE066', '#56CFE1', '#9D4EDD', '#52B788', '#F72585', '#4895EF']
+    const levelColor = (l) => LEVEL_COLORS[((l % LEVEL_COLORS.length) + LEVEL_COLORS.length) % LEVEL_COLORS.length]
+
+    const statusEl = document.querySelector('#status')
+    const setStatus = (m, e = false) => { statusEl.textContent = m; statusEl.classList.toggle('error', !!e) }
+    const fc = (features) => ({ type: 'FeatureCollection', features })
+    const easeInOut = (t) => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
+
+    let data = null, cityById = [], countryById = {}, nameToId = {}
+    const lonlat = (id) => { const c = cityById[id]; return c ? [c.lng, c.lat] : null }
+
+    const map = new maplibregl.Map({
+      container: 'map', center: [0, 0], zoom: 1.6, renderWorldCopies: false,
+      style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#070f20' } }] },
+      attributionControl: false,
+    })
+    map.dragRotate.disable()
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right')
+    let isGlobe = true  // default to the globe view
+
+    // ---------- atlas: voronoi territories + dissolved borders + labels ----------
+    let labelMarkers = []
+    const buildVoronoiAndBorders = () => {
+      const pts = data.cities.map(c => [c.lng, c.lat])
+      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1])
+      const pad = 8
+      const bounds = [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad]
+      const del = d3.Delaunay.from(pts)
+      const vor = del.voronoi(bounds)
+      // First pass: collect cells + their area/bbox so we can drop the huge
+      // stretched cells around sparse/outlier points (they show as spikes).
+      const raw = []
+      for (let i = 0; i < pts.length; i++) {
+        const poly = vor.cellPolygon(i)
+        if (!poly) continue
+        const ring = poly.map(p => [p[0], p[1]])
+        let a = 0, x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9
+        for (let k = 0, j = ring.length - 1; k < ring.length; j = k++) {
+          a += (ring[j][0] + ring[k][0]) * (ring[j][1] - ring[k][1])
+          x0 = Math.min(x0, ring[k][0]); x1 = Math.max(x1, ring[k][0])
+          y0 = Math.min(y0, ring[k][1]); y1 = Math.max(y1, ring[k][1])
+        }
+        raw.push({ i, ring, cid: data.cities[i].cid, area: Math.abs(a / 2), bw: x1 - x0, bh: y1 - y0 })
+      }
+      const areas = raw.map(r => r.area).sort((a, b) => a - b)
+      const med = areas[Math.floor(areas.length / 2)] || 1
+      const cells = []        // ALL cells -> solid full-plane tiling
+      const byCluster = {}    // only compact cells -> clean dissolved borders
+      for (const r of raw) {
+        const feat = { type: 'Feature', geometry: { type: 'Polygon', coordinates: [r.ring] },
+          properties: { cid: r.cid, color: countryById[r.cid]?.color || '#88a' } }
+        cells.push(feat)
+        if (r.area <= med * 8 && r.bw <= 25 && r.bh <= 25) (byCluster[r.cid] ||= []).push(feat)
+      }
+      // dissolve each cluster's cells -> one border polygon
+      const borders = []
+      for (const cid in byCluster) {
+        try {
+          const merged = turf.union(turf.featureCollection(byCluster[cid]))
+          if (merged) { merged.properties = { cid: +cid, color: countryById[cid]?.color || '#88a' }; borders.push(merged) }
+        } catch (e) { /* skip a cluster that fails to dissolve */ }
+      }
+      return { cells: fc(cells), borders: fc(borders) }
+    }
+
+    const buildLabels = () => {
+      labelMarkers.forEach(m => m.remove()); labelMarkers = []
+      data.countries.forEach(c => {
+        if (!c.size) return
+        const el = document.createElement('div'); el.className = 'clabel'; el.textContent = c.label
+        labelMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([c.lng, c.lat]).addTo(map))
+      })
+      updateLabelLOD()
+    }
+    const updateLabelLOD = () => {
+      const z = map.getZoom()
+      const op = z <= 3 ? 1 : z >= 6 ? 0 : 1 - (z - 3) / 3
+      const size = Math.max(11, Math.min(20, 11 + (4 - z) * 2.5))
+      labelMarkers.forEach(m => { const el = m.getElement(); el.style.opacity = op.toFixed(2); el.style.fontSize = size + 'px'; el.style.display = op < 0.02 ? 'none' : '' })
+    }
+    map.on('zoom', updateLabelLOD)
+
+    const renderLegend = () => {
+      document.querySelector('#legend-rows').innerHTML = data.countries.slice().sort((a, b) => b.size - a.size)
+        .map(c => `<div class="row"><span class="sw" style="background:${c.color}"></span>${c.label} <span style="color:#6f86ad">· ${c.size}</span></div>`).join('')
+    }
+
+    // ---------- HNSW traversal (adapted from map_viz_gl.html) ----------
+    const buildSearchStepEvents = (sr) => {
+      const events = [], levels = sr?.searchRecords ?? [], total = levels.length
+      let best = Infinity
+      levels.forEach((rec, sl) => {
+        const level = total - 1 - sl
+        rec.forEach(([s, t, d]) => {
+          if (!Number.isFinite(d) || d < 0) return
+          const prev = best; let imp = false
+          if (d < best) { best = d; imp = true }
+          events.push({ step: events.length + 1, level, sourceId: String(s), targetId: String(t), dist: d, best, prev,
+            eventType: s === t ? 'pop' : imp ? 'best' : 'expand' })
+        })
+      })
+      return events
+    }
+    const buildGreedy = (sr, events) => {
+      const total = sr?.searchRecords?.length ?? 1
+      const entry = sr?.searchRecords?.[0]?.[0]?.[0]
+      const nodes = [], seen = new Set()
+      if (entry != null) { nodes.push({ id: String(entry), ei: 0, level: total - 1 }); seen.add(String(entry)) }
+      events.forEach((e, i) => { if (e.eventType === 'best' && !seen.has(e.targetId)) { nodes.push({ id: e.targetId, ei: i, level: e.level }); seen.add(e.targetId) } })
+      return nodes.filter(n => lonlat(n.id))
+    }
+    const buildVisited = (events) => {
+      const order = [], seen = new Set()
+      const add = (id) => { if (!seen.has(id)) { seen.add(id); order.push({ id, ei: order.length }) } }
+      events.forEach(e => { add(e.sourceId); add(e.targetId) })
+      return order.filter(n => lonlat(n.id))
+    }
+
+    let trace = null, playing = false, progress = 0, lastTs = null, rafId = null
+    let targetMarker = null, topkMarkers = []
+    const scrub = document.querySelector('#scrub'), speedEl = document.querySelector('#speed')
+    const playBtn = document.querySelector('#play-btn'), stepReadout = document.querySelector('#step-readout')
+
+    const clearMarkers = () => { if (targetMarker) { targetMarker.remove(); targetMarker = null } topkMarkers.forEach(m => m.remove()); topkMarkers = [] }
+    const marker = (lngLat, kind, color, label) => {
+      const el = document.createElement('div'); el.className = 'city-marker' + (kind === 'target' ? ' target' : '')
+      el.innerHTML = `<span class="dot" style="background:${color}"></span><span class="lbl">${label}</span>`
+      return new maplibregl.Marker({ element: el, anchor: 'left' }).setLngLat(lngLat).addTo(map)
+    }
+
+    const renderFrame = () => {
+      if (!trace || !map.getSource('arcs')) return
+      const { events, greedy, visited, targetId } = trace
+      const total = events.length
+      const idx = Math.min(total - 1, Math.floor(progress * total))
+      // visited
+      map.getSource('visited').setData(fc(visited.filter(v => v.ei <= idx).map(v =>
+        ({ type: 'Feature', geometry: { type: 'Point', coordinates: lonlat(v.id) }, properties: {} }))))
+      // greedy arcs (straight segments in the flat semantic space)
+      const revealed = greedy.filter(g => g.ei <= idx)
+      const segs = []
+      for (let i = 0; i < revealed.length - 1; i++) segs.push({ a: lonlat(revealed[i].id), b: lonlat(revealed[i + 1].id), f: 1, level: revealed[i + 1].level })
+      const next = greedy[revealed.length]
+      let head = revealed.length ? revealed[revealed.length - 1] : null
+      if (revealed.length && next) {
+        const prev = revealed[revealed.length - 1]
+        const span = Math.max(1, next.ei - prev.ei)
+        const f = easeInOut(Math.max(0, Math.min(1, (idx - prev.ei) / span)))
+        if (f > 0) segs.push({ a: lonlat(prev.id), b: lonlat(next.id), f, level: next.level })
+      }
+      map.getSource('arcs').setData(fc(segs.map(s => {
+        const b = [s.a[0] + (s.b[0] - s.a[0]) * s.f, s.a[1] + (s.b[1] - s.a[1]) * s.f]
+        return { type: 'Feature', geometry: { type: 'LineString', coordinates: [s.a, b] }, properties: { color: levelColor(s.level) } }
+      })))
+      map.getSource('head').setData(fc(head ? [{ type: 'Feature', geometry: { type: 'Point', coordinates: lonlat(head.id) }, properties: { color: levelColor(head.level) } }] : []))
+      if (progress >= 0.999 && !topkMarkers.length)
+        trace.topk.forEach((t, i) => { if (lonlat(t.id)) topkMarkers.push(marker(lonlat(t.id), 'topk', '#F36E4B', `${i + 1}. ${(cityById[t.id]?.name || '').split(',')[0]}`)) })
+      else if (progress < 0.999 && topkMarkers.length) { topkMarkers.forEach(m => m.remove()); topkMarkers = [] }
+      const e = events[idx]
+      const nm = (id) => cityById[id]?.name || '#' + id
+      stepReadout.innerHTML = e ? `Step ${e.step}/${total} · L${e.level} · ${e.eventType === 'best' ? 'new best → ' + nm(e.targetId) : e.eventType === 'pop' ? 'enter ' + nm(e.targetId) : 'check ' + nm(e.targetId)}<br><span style="color:#8aa0c6">${Math.round(progress * 100)}% · best ${e.best.toFixed(4)}</span>` : '—'
+      scrub.value = String(Math.round(progress * 1000))
+    }
+    const renderLevelLegend = () => {
+      const lv = Array.from(new Set(trace.greedy.map(n => n.level))).sort((a, b) => b - a)
+      document.querySelector('#level-legend').innerHTML = lv.map(l => `<div class="row"><span class="sw" style="background:${levelColor(l)};border-radius:50%"></span>L${l} best-path</div>`).join('')
+    }
+    const renderTopk = () => {
+      document.querySelector('#topk-body').innerHTML = trace.topk.map((t, i) =>
+        `<tr><td>${i + 1}</td><td>${cityById[t.id]?.name || '#' + t.id}</td><td class="dist">${Number.isFinite(t.dis) ? t.dis.toFixed(4) : '—'}</td></tr>`).join('')
+    }
+
+    const tick = (ts) => {
+      if (lastTs == null) lastTs = ts
+      const dt = (ts - lastTs) / 1000; lastTs = ts
+      if (playing && trace) {
+        const dur = Math.max(2.5, trace.events.length / 40)
+        progress = Math.min(1, progress + (dt * (parseFloat(speedEl.value) || 1)) / dur)
+        renderFrame()
+        if (progress >= 1) { playing = false; playBtn.textContent = '↻' }
+      }
+      if (playing) rafId = requestAnimationFrame(tick); else { rafId = null; lastTs = null }
+    }
+    const startLoop = () => { if (rafId == null && playing) { lastTs = null; rafId = requestAnimationFrame(tick) } }
+    playBtn.addEventListener('click', () => { if (!trace) return; if (progress >= 1) progress = 0; playing = !playing; playBtn.textContent = playing ? '⏸' : (progress >= 1 ? '↻' : '▶'); if (playing) startLoop() })
+    scrub.addEventListener('input', () => { if (!trace) return; playing = false; playBtn.textContent = '▶'; progress = (+scrub.value) / 1000; renderFrame() })
+
+    const startTrace = (sr, targetId, label) => {
+      const events = buildSearchStepEvents(sr)
+      trace = { events, greedy: buildGreedy(sr, events), visited: buildVisited(events),
+        targetId, topk: (sr.topkResults || []).slice(0, TOP_K).map(t => ({ id: t.id, dis: t.dis })), label }
+      clearMarkers()
+      if (targetId != null && lonlat(targetId)) targetMarker = marker(lonlat(targetId), 'target', '#fff', `query: ${(cityById[targetId]?.name || '').split(',')[0]}`)
+      progress = 0; playing = true; lastTs = null; playBtn.textContent = '⏸'
+      renderTopk(); renderLevelLegend(); renderFrame(); startLoop()
+      // gently frame the action
+      const pts = trace.greedy.map(g => lonlat(g.id)).filter(Boolean)
+      if (pts.length > 1) { const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]); map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 120, duration: 700, maxZoom: 5 }) }
+    }
+
+    let feder = null
+    const runById = async (id) => {
+      const target = await feder.federIndex.getVectorById(id)
+      const rec = await feder.federIndex.getSearchRecords(target, { k: TOP_K, ef: Math.max(16, TOP_K) })
+      startTrace(rec, id, cityById[id]?.name)
+      setStatus(`Traverse from "${cityById[id]?.name}" (${rec.searchRecords.length} levels).`)
+    }
+    const runByVector = async (vec, label) => {
+      const rec = await feder.federIndex.getSearchRecords(vec, { k: TOP_K, ef: Math.max(16, TOP_K) })
+      startTrace(rec, null, label); setStatus(`Traverse for "${label}".`)
+    }
+    const runQuery = async () => {
+      const q = document.querySelector('#query-input').value.trim(); if (!q) return
+      const id = nameToId[q.toLowerCase()]
+      if (id != null) { await runById(id); return }
+      const url = document.querySelector('#embed-url').value.trim()
+      try {
+        setStatus(`Embedding "${q}"…`)
+        const d = await (await fetch(`${url}/embed`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: q }) })).json()
+        if (!d.ok) throw new Error(d.error || 'embed failed')
+        await runByVector(d.embeddings[0], q + ' (free text)')
+      } catch (e) { setStatus(`Not an indexed city and embed server unavailable: ${e.message}`, true) }
+    }
+    document.querySelector('#run-btn').addEventListener('click', runQuery)
+    document.querySelector('#query-input').addEventListener('keydown', e => { if (e.key === 'Enter') runQuery() })
+    document.querySelector('#random-btn').addEventListener('click', () => runById(Math.floor(Math.random() * data.cities.length)))
+    document.querySelector('#proj-btn').addEventListener('click', () => { isGlobe = !isGlobe; map.setProjection({ type: isGlobe ? 'globe' : 'mercator' }); document.querySelector('#proj-btn').textContent = isGlobe ? '🗺 Flat' : '🌐 Globe' })
+    document.querySelector('#reset-view-btn').addEventListener('click', () => fitData())
+    document.querySelector('#regions-toggle').addEventListener('change', (e) => {
+      const v = e.target.checked ? 'visible' : 'none';['region-fill', 'region-border'].forEach(l => map.getLayer(l) && map.setLayoutProperty(l, 'visibility', v))
+    })
+
+    const fitData = () => {
+      const xs = data.cities.map(c => c.lng), ys = data.cities.map(c => c.lat)
+      map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 50, duration: 400 })
+    }
+
+    // hover on city dots
+    const hoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'hov-popup' })
+    map.on('mousemove', (e) => {
+      if (!map.getLayer('cities')) return
+      const f = map.queryRenderedFeatures(e.point, { layers: ['cities'] })[0]
+      if (!f) { hoverPopup.remove(); map.getCanvas().style.cursor = ''; return }
+      map.getCanvas().style.cursor = 'pointer'
+      const cid = f.properties.cid
+      hoverPopup.setLngLat(e.lngLat).setHTML(`<b>${f.properties.name}</b><br><span style="color:${countryById[cid]?.color}">${countryById[cid]?.label || 'cluster ' + cid}</span>`).addTo(map)
+    })
+    map.on('click', 'cities', (e) => { const id = e.features[0]?.properties.id; if (id != null && feder) runById(id) })
+
+    map.on('load', async () => {
+      map.setProjection({ type: 'globe' })
+      try { data = await fetch(`./semantic_map_8000.json?ts=${Date.now()}`, { cache: 'no-store' }).then(r => r.json()) }
+      catch { setStatus('Failed to load semantic_map_8000.json — run build_semantic_map.py', true); return }
+      data.countries.forEach(c => countryById[c.cid] = c)
+      data.cities.forEach(c => { cityById[c.id] = c; nameToId[String(c.name).toLowerCase()] = c.id })
+      // datalist (first 3000 names)
+      const dl = document.querySelector('#query-list'), frag = document.createDocumentFragment()
+      data.cities.slice(0, 3000).forEach(c => { const o = document.createElement('option'); o.value = c.name; frag.appendChild(o) })
+      dl.appendChild(frag)
+
+      setStatus('Building territories…')
+      const { cells, borders } = buildVoronoiAndBorders()
+      // Solid Voronoi mosaic (one cell per city, colored by country) tiles the
+      // plane into territories; dissolved per-country borders drawn bold on top.
+      map.addSource('regions', { type: 'geojson', data: cells })
+      map.addLayer({ id: 'region-fill', type: 'fill', source: 'regions', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.4, 'fill-antialias': false } })
+      map.addSource('borders', { type: 'geojson', data: borders })
+      map.addLayer({ id: 'region-border', type: 'line', source: 'borders', paint: { 'line-color': '#0a0f1e', 'line-width': 1.6, 'line-opacity': 0.85 } })
+
+      map.addSource('cities', { type: 'geojson', data: fc(data.cities.map(c =>
+        ({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.lng, c.lat] }, properties: { id: c.id, cid: c.cid, name: c.name, color: '#0b1020' } }))) })
+      map.addLayer({ id: 'cities', type: 'circle', source: 'cities', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 1.1, 5, 2.6, 8, 4.5],
+        'circle-color': '#0a0f1e', 'circle-opacity': 0.45, 'circle-stroke-color': '#cfe0ff', 'circle-stroke-width': 0.3 } })
+
+      // traversal layers on top
+      map.addSource('visited', { type: 'geojson', data: fc([]) })
+      map.addLayer({ id: 'visited', type: 'circle', source: 'visited', paint: { 'circle-radius': 2.6, 'circle-color': '#A7B0C0', 'circle-opacity': 0.85, 'circle-stroke-color': '#05070f', 'circle-stroke-width': 0.4 } })
+      map.addSource('arcs', { type: 'geojson', data: fc([]) })
+      map.addLayer({ id: 'arcs', type: 'line', source: 'arcs', layout: { 'line-cap': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 2, 'line-opacity': 0.95 } })
+      map.addSource('head', { type: 'geojson', data: fc([]) })
+      map.addLayer({ id: 'head', type: 'circle', source: 'head', paint: { 'circle-radius': 5, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#05070f', 'circle-stroke-width': 1 } })
+
+      buildLabels(); renderLegend(); fitData()
+
+      feder = new Feder({ filePath: `${INDEX_FILE}?ts=${Date.now()}`, source: 'hnswlib' })
+      await feder.initFederPromise
+      setStatus(`${data.n} cities · ${data.countries.length} semantic countries · click a city or Traverse`)
+      await runById(Math.floor(Math.random() * data.cities.length))
+    })
+  </script>
+</body>
+</html>
