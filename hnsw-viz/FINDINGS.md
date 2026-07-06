@@ -217,3 +217,14 @@ genuinely ambiguous (Christmas Island 14.7k km; Soviet-named Far-East towns
 pulled toward western Russia). map_viz_pred.html?d=full.**
 
 Series cost: ~11 Modal A10G runs ≈ $2.
+
+**Shipped: the trained model as a viz source.** "Learned (trained geo model)"
+is now a Source in both map_viz_gl.html (HNSW; all three datasets) and
+map_viz_ivf.html (IVF; 8k/50k) — 3D-sphere indexes built from the R3
+checkpoint's PREDICTED positions (build_hnsw_geo --pred-json /
+build_faiss_ivf learned). Behaves like `geo` (lat/lon, map click) plus free
+text via a new embed_server `/geo` endpoint (the model itself geocodes the
+query). Cross-dataset medians: viz-8k 122 km · popular-30k 147 · 50k 123.
+Caveat measured: off-format inputs ("Koramangala, Bengaluru, India" — city in
+the state slot) or non-gazetteer text degrade to ~500-3000 km; it's a
+format-faithful geocoder, not a general one.

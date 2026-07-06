@@ -51,7 +51,20 @@ def geoclip_vectors(n: int) -> np.ndarray:
     return np.load(f"geoclip_{n}.npy").astype(np.float32)
 
 
-SOURCES = {"geo": geo_vectors, "mxbai": mxbai_vectors, "geoclip": geoclip_vectors}
+def learned_vectors(n: int) -> np.ndarray:
+    """PREDICTED positions from the trained geo model (R3 fair-map ckpt):
+    pred_coords_full_<n>.json -> 3D unit sphere. Same space as `geo`, but the
+    coordinates are what the model believes, not reality."""
+    d = json.loads(Path(f"pred_coords_full_{n}.json").read_text())
+    v = np.zeros((len(d["cities"]), 3), dtype=np.float32)
+    for i, c in enumerate(d["cities"]):
+        la, lo = math.radians(c["plat"]), math.radians(c["plon"])
+        v[i] = [math.cos(la) * math.cos(lo), math.cos(la) * math.sin(lo), math.sin(la)]
+    return v
+
+
+SOURCES = {"geo": geo_vectors, "mxbai": mxbai_vectors, "geoclip": geoclip_vectors,
+           "learned": learned_vectors}
 
 
 def main() -> None:

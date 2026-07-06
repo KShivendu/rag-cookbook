@@ -111,6 +111,7 @@
           <option value="geo">Geographic (lat/long)</option>
           <option value="geoclip">GeoCLIP (learned location)</option>
           <option value="random">Random (1024-d noise)</option>
+          <option value="learned">Learned (trained geo model)</option>
         </select>
       </label>
       <label>Query:
@@ -168,13 +169,16 @@
     const DATASETS = {
       'popular30000': { label: 'Popular 30k (by population)', words: './cities_popular_30000.js',
         embed: 'hnsw_index_cities_popular_30000.bin', geo: 'hnsw_index_geo_popular_30000.bin',
-        geoclip: 'hnsw_index_geoclip_popular_30000.bin', random: 'hnsw_index_random_popular_30000.bin' },
+        geoclip: 'hnsw_index_geoclip_popular_30000.bin', random: 'hnsw_index_random_popular_30000.bin',
+        learned: 'hnsw_index_learned_popular_30000.bin' },
       '50000': { label: 'Geonames 50k', words: './cities_geonames_50000.js',
         embed: 'hnsw_index_cities_geonames_50000.bin', geo: 'hnsw_index_geo_50000.bin',
-        geoclip: 'hnsw_index_geoclip_50000.bin', random: 'hnsw_index_random_50000.bin' },
+        geoclip: 'hnsw_index_geoclip_50000.bin', random: 'hnsw_index_random_50000.bin',
+        learned: 'hnsw_index_learned_50000.bin' },
       '8000': { label: 'Geonames 8k', words: './words_cities_geonames_8000.js',
         embed: 'hnsw_index_cities_geonames_8000.bin', geo: 'hnsw_index_geo_8000.bin',
-        geoclip: 'hnsw_index_geoclip_8000.bin', random: 'hnsw_index_random_8000.bin' },
+        geoclip: 'hnsw_index_geoclip_8000.bin', random: 'hnsw_index_random_8000.bin',
+        learned: 'hnsw_index_learned_8000.bin' },
     }
     const datasetSelect = document.querySelector('#dataset-select')
     const sourceSelect = document.querySelector('#source-select')
@@ -504,7 +508,7 @@
       nodeLevels = await feder.federIndex.getHnswNodeLevels()
       rebuildAllCities()
       if (lastRun?.type === 'id') await runByTargetId(lastRun.id)
-      else if (lastRun?.type === 'latlon' && sourceKind() === 'geo') await runByLatLon(lastRun.lat, lastRun.lon)
+      else if (lastRun?.type === 'latlon' && (sourceKind() === 'geo' || sourceKind() === 'learned')) await runByLatLon(lastRun.lat, lastRun.lon)
       else if (lastRun?.type === 'geocoord' && sourceKind() === 'geoclip') await runByGeoclipCoord(lastRun.lat, lastRun.lon)
       else if (lastRun?.type === 'vector' && sourceKind() === 'embed') await runByVector(lastRun.vector, lastRun.label, lastRun.targetLL)
       else await runByTargetId(Math.floor(Math.random() * mediaUrls.length))
@@ -587,7 +591,7 @@
       const rec = await feder.federIndex.getSearchRecords(latLonToXyz(lat, lon), { k: TOP_K + 1, ef: Math.max(16, TOP_K) })
       startTrace(rec, null, `(${lat.toFixed(3)}, ${lon.toFixed(3)})`, [lon, lat])
       const qi = document.querySelector('#query-input'); if (qi) qi.value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`
-      setStatus(`[geo] Search from (${lat.toFixed(3)}, ${lon.toFixed(3)}) (${rec.searchRecords.length} levels).`)
+      setStatus(`[${sourceKind()}] Search from (${lat.toFixed(3)}, ${lon.toFixed(3)}) (${rec.searchRecords.length} levels).`)
     }
     const runQuery = async () => {
       const q = document.querySelector('#query-input').value.trim()
@@ -606,6 +610,20 @@
         const ll = parseLatLon(q)
         if (ll) { await runByGeoclipCoord(ll[1], ll[0]); return }
         setStatus('GeoCLIP source: pick a city, enter "lat, lon", or click the map.', true)
+        return
+      }
+      if (sourceKind() === 'learned') {
+        const ll = parseLatLon(q)
+        if (ll) { await runByLatLon(ll[1], ll[0]); return }
+        // free text -> the trained model predicts its coordinates
+        const url0 = document.querySelector('#embed-url').value.trim()
+        try {
+          setStatus(`Predicting coords for "${q}"…`)
+          const d = await (await fetch(`${url0}/geo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: q }) })).json()
+          if (!d.ok) throw new Error(d.error || 'geo predict failed')
+          setStatus(`model says (${d.lat.toFixed(2)}, ${d.lon.toFixed(2)}) — searching…`)
+          await runByLatLon(d.lat, d.lon)
+        } catch (err) { setStatus(`Learned source: embed server /geo unavailable (${err.message})`, true) }
         return
       }
       if (sourceKind() === 'random') {
@@ -627,6 +645,7 @@
       document.querySelector('#query-input').placeholder =
         k === 'geo' ? 'lat, lon  ·  or city  ·  or click the map'
         : k === 'geoclip' ? 'lat, lon  ·  or city  ·  or click the map'
+        : k === 'learned' ? 'lat, lon  ·  city  ·  free text → model coords  ·  or click'
         : k === 'random' ? 'city  ·  or click the map (snaps to nearest city)'
         : 'city / free text  ·  or click the map (snaps to nearest city)'
       // click works in every mode now (geo = exact coord; others = nearest city)
@@ -666,7 +685,7 @@
     map.on('click', (e) => {
       if (!feder) return
       const { lat, lng } = e.lngLat
-      if (sourceKind() === 'geo') { runByLatLon(lat, lng); return }
+      if (sourceKind() === 'geo' || sourceKind() === 'learned') { runByLatLon(lat, lng); return }
       if (sourceKind() === 'geoclip') { runByGeoclipCoord(lat, lng); return }
       const hit = nearestCityId(lat, lng)
       if (!hit) { setStatus('No indexed city near that point.', true); return }

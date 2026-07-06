@@ -95,6 +95,7 @@
         <select id="source-select">
           <option value="geo" selected>Geographic (lat/long)</option>
           <option value="mxbai">Embedding (mxbai)</option>
+          <option value="learned">Learned (trained geo model)</option>
         </select>
       </label>
       <label>Query: <input id="query-input" type="text" list="query-list" /><datalist id="query-list"></datalist></label>
@@ -142,13 +143,14 @@
 
     const DATASETS = {
       '8000': { label: 'Geonames 8k', words: './words_cities_geonames_8000.js',
-        geo: 'ivf_geo_8000.faiss', mxbai: 'ivf_mxbai_8000.faiss' },
+        geo: 'ivf_geo_8000.faiss', mxbai: 'ivf_mxbai_8000.faiss', learned: 'ivf_learned_8000.faiss' },
       '50000': { label: 'Geonames 50k', words: './cities_geonames_50000.js',
-        geo: 'ivf_geo_50000.faiss', mxbai: 'ivf_mxbai_50000.faiss' },
+        geo: 'ivf_geo_50000.faiss', mxbai: 'ivf_mxbai_50000.faiss', learned: 'ivf_learned_50000.faiss' },
     }
     const datasetSelect = document.querySelector('#dataset-select')
     const sourceSelect = document.querySelector('#source-select')
     const sourceKind = () => sourceSelect.value
+    const isGeoLike = () => sourceKind() === 'geo' || sourceKind() === 'learned'  // both are 3D-sphere spaces
     const activeDataset = () => DATASETS[datasetSelect.value]
     const activeIndexFile = () => activeDataset()[sourceKind()]
     let mediaUrls = [], geoCoords = []
@@ -229,7 +231,7 @@
       // centroids (geo only -> lng/lat)
       centroidsLL = []
       const cvecs = idx.childIndex && idx.childIndex.vectors
-      if (sourceKind() === 'geo' && cvecs) centroidsLL = cvecs.map((v) => xyzToLonLat(Array.from(v)))
+      if (isGeoLike() && cvecs) centroidsLL = cvecs.map((v) => xyzToLonLat(Array.from(v)))
     }
 
     const cityFeature = (id) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: lonlat(id) },
@@ -371,7 +373,7 @@
     }
     const rerunLast = async () => {
       if (lastRun?.type === 'id') return runByTargetId(lastRun.id)
-      if (lastRun?.type === 'latlon' && sourceKind() === 'geo') return runByLatLon(lastRun.lat, lastRun.lon)
+      if (lastRun?.type === 'latlon' && isGeoLike()) return runByLatLon(lastRun.lat, lastRun.lon)
       if (lastRun?.type === 'vector' && sourceKind() === 'mxbai') return runByVector(lastRun.vector, lastRun.label, lastRun.targetLL)
       return runByTargetId(Math.floor(Math.random() * mediaUrls.length))
     }
@@ -379,7 +381,7 @@
 
     const runQuery = async () => {
       const q = document.querySelector('#query-input').value.trim(); if (!q) return
-      if (sourceKind() === 'geo') {
+      if (isGeoLike()) {
         const ll = parseLatLon(q); if (ll) return runByLatLon(ll[1], ll[0])
         const cid = wordToId[q.toLowerCase()]; if (cid != null) return runByTargetId(cid)
         return setStatus('Geographic: enter "lat, lon", a city, or click the map.', true)
@@ -401,11 +403,11 @@
         const km = haversineKm([lon, lat], [g.lon, g.lat]); if (km < bk) { bk = km; b = i } }
       return b >= 0 ? b : null }
     map.on('click', (e) => { if (!feder) return; const { lat, lng } = e.lngLat
-      if (sourceKind() === 'geo') return runByLatLon(lat, lng)
+      if (isGeoLike()) return runByLatLon(lat, lng)
       const id = nearestCityId(lat, lng); if (id != null) runByTargetId(id) })
 
     const applySourceUi = () => {
-      document.querySelector('#query-input').placeholder = sourceKind() === 'geo'
+      document.querySelector('#query-input').placeholder = isGeoLike()
         ? 'lat, lon  ·  or city  ·  or click the map' : 'city / free text  ·  or click (snaps to nearest)'
       map.getCanvas().style.cursor = 'crosshair'
     }

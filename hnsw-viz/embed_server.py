@@ -98,6 +98,46 @@ def build_model(args: argparse.Namespace) -> TextEmbedding:
     return TextEmbedding(**kwargs)
 
 
+
+
+GEO_CKPT = "geo_model_runs/full_full_149165_geodesic_bal.pt"
+_geo_model = None
+
+def geo_predict(text: str):
+    """Trained geo model (MiniLM + 3D head): text -> (lat, lon). Lazy-loaded."""
+    global _geo_model
+    if _geo_model is None:
+        import numpy as np
+        import torch
+        from torch import nn
+        from transformers import AutoModel, AutoTokenizer
+        name = "sentence-transformers/all-MiniLM-L6-v2"
+        tok = AutoTokenizer.from_pretrained(name)
+
+        class GeoHead(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.enc = AutoModel.from_pretrained(name)
+                self.head = nn.Linear(384, 3)
+            def forward(self, ids, mask):
+                h = self.enc(input_ids=ids, attention_mask=mask).last_hidden_state
+                m = mask.unsqueeze(-1).float()
+                pooled = (h * m).sum(1) / m.sum(1).clamp(min=1e-6)
+                v = self.head(pooled)
+                return v / v.norm(dim=1, keepdim=True).clamp(min=1e-9)
+
+        mdl = GeoHead()
+        mdl.load_state_dict(torch.load(GEO_CKPT, map_location="cpu", weights_only=True))
+        mdl.eval()
+        _geo_model = (tok, mdl, torch, np)
+    tok, mdl, torch, np = _geo_model
+    with torch.no_grad():
+        b = tok([text], padding=True, truncation=True, max_length=48, return_tensors="pt")
+        v = mdl(b["input_ids"], b["attention_mask"]).numpy()[0]
+    lat = float(np.degrees(np.arcsin(np.clip(v[2], -1, 1))))
+    lon = float(np.degrees(np.arctan2(v[1], v[0])))
+    return lat, lon, [float(x) for x in v]
+
 def make_handler(model: TextEmbedding, model_name: str, batch_size: int, geoclip_encode=None):
     class Handler(BaseHTTPRequestHandler):
         def _send_json(self, status: int, payload: dict[str, Any]) -> None:
@@ -111,6 +151,25 @@ def make_handler(model: TextEmbedding, model_name: str, batch_size: int, geoclip
             self.end_headers()
             self.wfile.write(body)
 
+
+        def _handle_geo(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+                text = str(payload.get("text", "")).strip()
+                if not text:
+                    raise ValueError('missing "text"')
+            except Exception as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+            try:
+                lat, lon, xyz = geo_predict(text)
+                self._send_json(200, {"ok": True, "model": "geo-minilm-r3",
+                                      "lat": lat, "lon": lon, "xyz": xyz})
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": f"geo model: {exc}"})
+
         def do_OPTIONS(self) -> None:  # noqa: N802
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -120,13 +179,16 @@ def make_handler(model: TextEmbedding, model_name: str, batch_size: int, geoclip
 
         def do_GET(self) -> None:  # noqa: N802
             if self.path == "/health":
-                self._send_json(200, {"ok": True, "model": model_name, "geoclip": geoclip_encode is not None})
+                self._send_json(200, {"ok": True, "model": model_name, "geoclip": geoclip_encode is not None, "geo_model": True})
                 return
             self._send_json(404, {"ok": False, "error": "Not found"})
 
         def do_POST(self) -> None:  # noqa: N802
             if self.path == "/encode":
                 self._handle_encode()
+                return
+            if self.path == "/geo":
+                self._handle_geo()
                 return
             if self.path != "/embed":
                 self._send_json(404, {"ok": False, "error": "Not found"})

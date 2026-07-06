@@ -29,6 +29,9 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--geo-json", default="cities_geonames_8000.geo.json",
                    help="JSON array of {lat, lon} (or null) per row")
+    p.add_argument("--pred-json", default="",
+                   help="pred_coords_*.json from predict_geo_coords.py — build the "
+                        "index from the MODEL-PREDICTED positions (plat/plon) instead")
     p.add_argument("--out", default="hnsw_index_geo_8000.bin", help="Output index path")
     p.add_argument("--m", type=int, default=16, help="HNSW M (default: 16)")
     p.add_argument("--ef-construction", type=int, default=200)
@@ -52,7 +55,11 @@ def latlon_to_unit_xyz(geo: list) -> np.ndarray:
 
 def main() -> None:
     args = parse_args()
-    geo = json.loads(Path(args.geo_json).read_text(encoding="utf-8"))
+    if args.pred_json:
+        d = json.loads(Path(args.pred_json).read_text(encoding="utf-8"))
+        geo = [{"lat": c["plat"], "lon": c["plon"]} for c in d["cities"]]
+    else:
+        geo = json.loads(Path(args.geo_json).read_text(encoding="utf-8"))
     vectors = latlon_to_unit_xyz(geo)
     n, dim = vectors.shape
     print(f"Building geo HNSW: {n} points, dim={dim}, M={args.m}, ef_construction={args.ef_construction}")
