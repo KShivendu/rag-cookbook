@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Predicted Earth — smoke geo-model vs reality (maplibre)</title>
+  <link href="./vendor/maplibre-gl.css" rel="stylesheet" />
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: #05070f; color: #d7e5ff;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    #app { display: flex; flex-direction: column; height: 100vh; }
+    #controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+      padding: 10px 14px; border-bottom: 1px solid #16213f; background: #070b18; z-index: 5; }
+    #controls label { font-size: 13px; color: #9fb2d0; display: inline-flex; align-items: center; gap: 6px; }
+    #controls input[type=text] { background: #0c1326; border: 1px solid #23335c; color: #e7f0ff;
+      padding: 6px 8px; border-radius: 6px; min-width: 220px; }
+    #controls button { background: #14315f; border: 1px solid #2d65ff; color: #dce9ff;
+      padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+    #controls button:hover { background: #1b3f7a; }
+    #controls button.secondary { background: #11203b; border-color: #2a3f6b; }
+    #controls a.navlink { font-size: 12px; color: #7fa8e0; text-decoration: none;
+      border: 1px solid #2a3f6b; padding: 6px 10px; border-radius: 6px; }
+    #status { font-size: 12px; color: #8aa0c6; margin-left: 4px; }
+    #status.error { color: #ff8a8a; }
+    #stage { position: relative; flex: 1; }
+    #map { position: absolute; inset: 0; }
+    .maplibregl-ctrl-attrib, .maplibregl-ctrl-logo { display: none !important; }
+    .city-marker { display: flex; align-items: center; gap: 4px; pointer-events: none; white-space: nowrap; }
+    .city-marker .dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid #05070f; }
+    .city-marker .lbl { font-size: 10px; color: #ffd9c9; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+    .city-marker.target .lbl { color: #fff; font-size: 11px; }
+    .maplibregl-popup.hov-popup .maplibregl-popup-content { background: rgba(10,16,32,.96); color: #e7f0ff;
+      border: 1px solid #2d65ff; border-radius: 7px; font-size: 12px; padding: 7px 10px; line-height: 1.5;
+      box-shadow: 0 4px 16px rgba(0,0,0,.55); }
+    .maplibregl-popup.hov-popup .maplibregl-popup-tip { display: none; }
+    #panel { position: absolute; top: 12px; right: 12px; width: 272px; max-height: calc(100% - 24px);
+      overflow: auto; background: rgba(8,14,30,.92); border: 1px solid #1c2c50; border-radius: 10px;
+      padding: 12px 14px; font-size: 12px; backdrop-filter: blur(5px); z-index: 4; }
+    #panel h3 { margin: 0 0 6px; font-size: 13px; color: #e7f0ff; }
+    #panel .ctx { color: #8aa0c6; margin-bottom: 8px; line-height: 1.45; }
+    #panel table { width: 100%; border-collapse: collapse; }
+    #panel th, #panel td { text-align: left; padding: 2px 4px; font-weight: 400; }
+    #panel th { color: #6f86ad; border-bottom: 1px solid #1c2c50; }
+    #panel td.num { text-align: right; font-variant-numeric: tabular-nums; color: #9fc7ff; }
+    #legend { margin-top: 10px; color: #8aa0c6; line-height: 1.7; }
+    #legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="controls">
+      <a class="navlink" href="./map_viz_gl.html">← Geo map</a>
+      <strong style="font-size:13px;color:#cfe0ff;">Predicted Earth <span style="color:#F72585">(smoke model, 8k · 3 epochs)</span></strong>
+      <label>City:
+        <input id="query-input" type="text" list="query-list" placeholder="search a city" />
+        <datalist id="query-list"></datalist>
+      </label>
+      <button id="find-btn">Locate</button>
+      <button id="random-btn" class="secondary">Random</button>
+      <span style="width:1px;height:22px;background:#1c2c50;"></span>
+      <label><input id="err-toggle" type="checkbox" /> Error lines (pred → true)</label>
+      <label><input id="worst-toggle" type="checkbox" /> Worst 200 only</label>
+      <label><input id="borders-toggle" type="checkbox" /> Predicted borders</label>
+      <button id="proj-btn" class="secondary">🌐 Globe</button>
+      <button id="reset-view-btn" class="secondary">Reset</button>
+      <span id="status">loading…</span>
+    </div>
+    <div id="stage">
+      <div id="map"></div>
+      <div id="panel">
+        <h3>What's right / wrong</h3>
+        <div id="stats" class="ctx"></div>
+        <table><thead><tr><th></th><th class="num">median km</th><th class="num">acc@500</th></tr></thead>
+          <tbody id="stats-rows"></tbody></table>
+        <h3 style="margin-top:10px;">Worst predictions</h3>
+        <table><thead><tr><th>City</th><th class="num">km</th></tr></thead><tbody id="worst-rows"></tbody></table>
+        <div id="legend">
+          <div><span class="sw" style="background:#52B788"></span>&lt; 250 km off</div>
+          <div><span class="sw" style="background:#FFE066"></span>250 – 1000 km</div>
+          <div><span class="sw" style="background:#F77F00"></span>1000 – 3000 km</div>
+          <div><span class="sw" style="background:#F72585"></span>&gt; 3000 km</div>
+          <div style="margin-top:4px;"><span class="sw" style="background:#8892a8;border-radius:2px"></span>true position (when error lines on)</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./vendor/maplibre-gl.js"></script>
+  <script src="./vendor/topojson-client.min.js"></script>
+  <script src="./vendor/turf.min.js"></script>
+  <script type="module">
+    const DATA_FILE = 'pred_coords_smoke_8000.json'
+    const statusEl = document.querySelector('#status')
+    const setStatus = (m, e = false) => { statusEl.textContent = m; statusEl.classList.toggle('error', !!e) }
+    const fc = (features) => ({ type: 'FeatureCollection', features })
+    const errColor = (km) => km == null ? '#8892a8' : km < 250 ? '#52B788' : km < 1000 ? '#FFE066' : km < 3000 ? '#F77F00' : '#F72585'
+
+    const map = new maplibregl.Map({
+      container: 'map', center: [10, 25], zoom: 1.4, renderWorldCopies: true,
+      style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#070f20' } }] },
+      attributionControl: false,
+    })
+    map.dragRotate.disable()
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right')
+    let isGlobe = false, data = null, nameToId = {}
+    let selMarker = null, trueMarker = null
+
+    const errLineFeats = (worstOnly) => {
+      let cs = data.cities.filter(c => c.km != null)
+      if (worstOnly) cs = cs.slice().sort((a, b) => b.km - a.km).slice(0, 200)
+      return cs.map(c => ({ type: 'Feature',
+        geometry: { type: 'LineString', coordinates: [[c.plon, c.plat], [c.tlon, c.tlat]] },
+        properties: { color: errColor(c.km) } }))
+    }
+    const refreshErrLines = () => {
+      const on = document.querySelector('#err-toggle').checked
+      const worst = document.querySelector('#worst-toggle').checked
+      map.getSource('errlines').setData(fc(on ? errLineFeats(worst) : []))
+      map.getSource('truepos').setData(fc(on ? data.cities.filter(c => c.km != null)
+        .map(c => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.tlon, c.tlat] }, properties: {} })) : []))
+    }
+
+    // ---- "map from points": country borders built from PREDICTED positions --
+    // Same recipe as the semantic atlas: per-country points -> trim the 12%
+    // farthest from the country's median point (kills antipodal flings) ->
+    // concave hull -> buffer. Toggle overlays them on the real borders.
+    const predHulls = () => {
+      const by = {}
+      data.cities.forEach(c => { const k = c.name.split(',').pop().trim(); (by[k] ||= []).push([c.plon, c.plat]) })
+      const feats = []
+      for (const k in by) {
+        let pts = by[k]
+        if (pts.length < 15) continue
+        const mx = pts.map(p => p[0]).sort((a, b) => a - b)[pts.length >> 1]
+        const my = pts.map(p => p[1]).sort((a, b) => a - b)[pts.length >> 1]
+        pts = pts.map(p => [p, Math.hypot(p[0] - mx, p[1] - my)])
+          .sort((a, b) => a[1] - b[1]).slice(0, Math.max(10, Math.floor(pts.length * 0.88)))
+          .map(d => d[0])
+        try {
+          const tfc = turf.featureCollection(pts.map(p => turf.point(p)))
+          let hull = turf.concave(tfc, { maxEdge: 14, units: 'degrees' }) || turf.convex(tfc)
+          if (!hull) continue
+          hull = turf.buffer(hull, 0.8, { units: 'degrees', steps: 8 })
+          hull.properties = { name: k }
+          feats.push(hull)
+        } catch (e) { /* skip */ }
+      }
+      return fc(feats)
+    }
+    let predHullsCache = null
+    const refreshPredBorders = () => {
+      const on = document.querySelector('#borders-toggle').checked
+      if (on && !predHullsCache) { setStatus('building predicted borders…'); predHullsCache = predHulls() }
+      map.getSource('pred-hulls').setData(on ? predHullsCache : fc([]))
+      if (on) setStatus(`predicted borders: ${predHullsCache.features.length} countries (≥15 cities each)`)
+    }
+
+    document.querySelector('#err-toggle').addEventListener('change', refreshErrLines)
+    document.querySelector('#worst-toggle').addEventListener('change', refreshErrLines)
+    document.querySelector('#borders-toggle').addEventListener('change', refreshPredBorders)
+    document.querySelector('#proj-btn').addEventListener('click', () => {
+      isGlobe = !isGlobe; map.setProjection({ type: isGlobe ? 'globe' : 'mercator' })
+      document.querySelector('#proj-btn').textContent = isGlobe ? '🗺 Flat' : '🌐 Globe'
+    })
+    document.querySelector('#reset-view-btn').addEventListener('click', () => map.flyTo({ center: [10, 25], zoom: 1.4, duration: 500 }))
+
+    const locate = (id) => {
+      const c = data.cities[id]; if (!c) return
+      if (selMarker) selMarker.remove(); if (trueMarker) trueMarker.remove()
+      const el = document.createElement('div'); el.className = 'city-marker target'
+      el.innerHTML = `<span class="dot" style="background:#fff"></span><span class="lbl">pred: ${c.name.split(',')[0]} (${c.km ?? '?'} km off)</span>`
+      selMarker = new maplibregl.Marker({ element: el, anchor: 'left' }).setLngLat([c.plon, c.plat]).addTo(map)
+      if (c.tlat != null) {
+        const el2 = document.createElement('div'); el2.className = 'city-marker'
+        el2.innerHTML = `<span class="dot" style="background:#8892a8"></span><span class="lbl">true</span>`
+        trueMarker = new maplibregl.Marker({ element: el2, anchor: 'left' }).setLngLat([c.tlon, c.tlat]).addTo(map)
+        const xs = [c.plon, c.tlon], ys = [c.plat, c.tlat]
+        map.fitBounds([[Math.min(...xs) - 4, Math.min(...ys) - 4], [Math.max(...xs) + 4, Math.max(...ys) + 4]], { duration: 700, maxZoom: 6 })
+      }
+      map.getSource('sel-line').setData(fc(c.tlat != null ? [{ type: 'Feature',
+        geometry: { type: 'LineString', coordinates: [[c.plon, c.plat], [c.tlon, c.tlat]] },
+        properties: { color: errColor(c.km) } }] : []))
+    }
+    document.querySelector('#find-btn').addEventListener('click', () => {
+      const q = document.querySelector('#query-input').value.trim().toLowerCase()
+      const id = nameToId[q]; if (id != null) locate(id); else setStatus('city not found in this 8k set', true)
+    })
+    document.querySelector('#query-input').addEventListener('keydown', e => { if (e.key === 'Enter') document.querySelector('#find-btn').click() })
+    document.querySelector('#random-btn').addEventListener('click', () => locate(Math.floor(Math.random() * data.cities.length)))
+
+    const hoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'hov-popup' })
+    map.on('mousemove', (e) => {
+      if (!map.getLayer('pred')) return
+      const f = map.queryRenderedFeatures(e.point, { layers: ['pred'] })[0]
+      if (!f) { hoverPopup.remove(); map.getCanvas().style.cursor = ''; return }
+      map.getCanvas().style.cursor = 'pointer'
+      const c = data.cities[f.properties.id]
+      hoverPopup.setLngLat(e.lngLat).setHTML(
+        `<b>${c.name}</b><br>error <b style="color:${errColor(c.km)}">${c.km ?? '?'} km</b>` +
+        ` · ${c.seen ? 'seen in training' : '<b>unseen</b>'}`).addTo(map)
+    })
+    map.on('click', 'pred', (e) => locate(e.features[0]?.properties.id))
+
+    map.on('load', async () => {
+      try { data = await fetch(`./${DATA_FILE}?ts=${Date.now()}`, { cache: 'no-store' }).then(r => r.json()) }
+      catch { setStatus(`missing ${DATA_FILE} — run predict_geo_coords.py`, true); return }
+      data.cities.forEach(c => nameToId[c.name.toLowerCase()] = c.id)
+      const dl = document.querySelector('#query-list'), frag = document.createDocumentFragment()
+      data.cities.slice(0, 3000).forEach(c => { const o = document.createElement('option'); o.value = c.name; frag.appendChild(o) })
+      dl.appendChild(frag)
+
+      // real earth backdrop
+      const topo = await fetch('./vendor/countries-110m.json').then(r => r.json())
+      const land = topojson.feature(topo, topo.objects.countries)
+      map.addSource('countries', { type: 'geojson', data: land })
+      map.addLayer({ id: 'country-fill', type: 'fill', source: 'countries', paint: { 'fill-color': '#0e1830' } })
+      map.addLayer({ id: 'country-line', type: 'line', source: 'countries', paint: { 'line-color': '#243a63', 'line-width': 0.5 } })
+
+      map.addSource('errlines', { type: 'geojson', data: fc([]) })
+      map.addLayer({ id: 'errlines', type: 'line', source: 'errlines',
+        paint: { 'line-color': ['get', 'color'], 'line-width': 0.6, 'line-opacity': 0.35 } })
+      map.addSource('truepos', { type: 'geojson', data: fc([]) })
+      map.addLayer({ id: 'truepos', type: 'circle', source: 'truepos',
+        paint: { 'circle-radius': 1.2, 'circle-color': '#8892a8', 'circle-opacity': 0.5 } })
+      map.addSource('pred-hulls', { type: 'geojson', data: fc([]) })
+      map.addLayer({ id: 'pred-hull-fill', type: 'fill', source: 'pred-hulls',
+        paint: { 'fill-color': '#56CFE1', 'fill-opacity': 0.07 } })
+      map.addLayer({ id: 'pred-hull-line', type: 'line', source: 'pred-hulls',
+        paint: { 'line-color': '#56CFE1', 'line-width': 1.2, 'line-opacity': 0.75 } })
+      map.addSource('sel-line', { type: 'geojson', data: fc([]) })
+      map.addLayer({ id: 'sel-line', type: 'line', source: 'sel-line',
+        paint: { 'line-color': ['get', 'color'], 'line-width': 2, 'line-opacity': 0.9 } })
+
+      map.addSource('pred', { type: 'geojson', data: fc(data.cities.map(c =>
+        ({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.plon, c.plat] },
+           properties: { id: c.id, color: errColor(c.km) } }))) })
+      map.addLayer({ id: 'pred', type: 'circle', source: 'pred', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 1.5, 5, 3, 8, 5],
+        'circle-color': ['get', 'color'],
+        'circle-opacity': 0.75, 'circle-stroke-color': '#05070f', 'circle-stroke-width': 0.3 } })
+
+      // stats panel
+      const s = data.stats
+      const row = (k, v) => v ? `<tr><td>${k}</td><td class="num">${v.median_km}</td><td class="num">${(v.acc500 * 100).toFixed(1)}%</td></tr>` : ''
+      document.querySelector('#stats').innerHTML =
+        `8k viz cities placed where the <b>smoke model</b> (trained on 7.2k strings, 3 epochs) thinks they are. Dot color = error.`
+      document.querySelector('#stats-rows').innerHTML =
+        row(`overall (n=${s.overall.n})`, s.overall) + row(`seen (n=${s.seen_in_train?.n ?? 0})`, s.seen_in_train) +
+        row(`unseen (n=${s.unseen?.n ?? 0})`, s.unseen)
+      const worst = data.cities.filter(c => c.km != null).sort((a, b) => b.km - a.km).slice(0, 8)
+      document.querySelector('#worst-rows').innerHTML = worst.map(c =>
+        `<tr><td>${c.name.slice(0, 30)}</td><td class="num">${Math.round(c.km)}</td></tr>`).join('')
+      setStatus(`${s.overall.n} cities · overall median ${s.overall.median_km} km · unseen median ${s.unseen?.median_km ?? '—'} km`)
+    })
+  </script>
+</body>
+</html>

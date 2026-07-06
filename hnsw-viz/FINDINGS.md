@@ -124,3 +124,25 @@ continental structure (ρ 0.54) — toponymy is weakly geographic even at 7k
 samples. Expect this gap to shrink with 165k training names.
 
 Smoke cost: ~8 s A10G training compute per run (+79 s one-time image build).
+
+**F8 (smoke, full-8k inference over the viz set — map_viz_pred.html).**
+Ran the smoke checkpoint over all 8,000 viz cities (predict_geo_coords.py) and
+rendered them at predicted positions on the real basemap:
+- overall median 930 km · acc@1000 53.7% · seen 837 vs unseen 935 km — the
+  tiny gap (n_seen=352) means it generalizes from admin tokens, not rote.
+- **What's right**: continents form in the right places; country hulls built
+  from predicted points (per-country 12%-trim → concave → buffer, the atlas
+  recipe) have centroid shift **Ukraine 13 km, Italy 22, Switzerland 34,
+  India 67** — well-represented countries are already map-accurate at the
+  *border* level even though city-level acc@100 is only 1.3%.
+- **What's wrong**: (1) big-country collapse — spread ratio pred/true:
+  Russia 0.26, Indonesia 0.45, Australia 0.51 (cities pile at the centroid);
+  typical countries over-smear (median ratio 1.83). (2) Under-represented
+  countries misplaced wholesale: Madagascar 5,570 km, El Salvador 4,880,
+  Senegal 4,193 (≈30 train cities/country on average; tails get ~5).
+  (3) Remote Pacific is near-antipodal: French Polynesia/Vanuatu ~17,000 km
+  (0.8% of cities >10,000 km). (4) 16% of predictions fall in ocean.
+- Map-from-points quality (116 countries with ≥15 cities): hull-centroid
+  shift median 952 km, ≤500 km for 22%, >2,000 km for 19%.
+Artifacts: map_viz_pred.html (dots by error, error-lines, predicted-borders
+toggle), pred_coords_smoke_8000.json.
