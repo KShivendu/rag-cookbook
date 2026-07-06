@@ -52,7 +52,8 @@
   <div id="app">
     <div id="controls">
       <a class="navlink" href="./map_viz_gl.html">← Geo map</a>
-      <strong style="font-size:13px;color:#cfe0ff;">Predicted Earth <span style="color:#F72585">(smoke model, 8k · 3 epochs)</span></strong>
+      <strong style="font-size:13px;color:#cfe0ff;">Predicted Earth <span id="variant-lbl" style="color:#F72585"></span></strong>
+      <a class="navlink" id="variant-link" href="?d=full">→ full model</a>
       <label>City:
         <input id="query-input" type="text" list="query-list" placeholder="search a city" />
         <datalist id="query-list"></datalist>
@@ -91,7 +92,9 @@
   <script src="./vendor/topojson-client.min.js"></script>
   <script src="./vendor/turf.min.js"></script>
   <script type="module">
-    const DATA_FILE = 'pred_coords_smoke_8000.json'
+    // ?d=smoke (default) or ?d=full — smoke ckpt vs the full-run "fair" model
+    const VARIANT = new URLSearchParams(location.search).get('d') || 'smoke'
+    const DATA_FILE = VARIANT === 'full' ? 'pred_coords_full_8000.json' : 'pred_coords_smoke_8000.json'
     const statusEl = document.querySelector('#status')
     const setStatus = (m, e = false) => { statusEl.textContent = m; statusEl.classList.toggle('error', !!e) }
     const fc = (features) => ({ type: 'FeatureCollection', features })
@@ -204,6 +207,11 @@
     map.on('click', 'pred', (e) => locate(e.features[0]?.properties.id))
 
     map.on('load', async () => {
+      document.querySelector('#variant-lbl').textContent =
+        VARIANT === 'full' ? '(full model · 149k · geodesic+balance)' : '(smoke model, 8k · 3 epochs)'
+      const vl = document.querySelector('#variant-link')
+      vl.href = VARIANT === 'full' ? '?d=smoke' : '?d=full'
+      vl.textContent = VARIANT === 'full' ? '→ smoke model' : '→ full model'
       try { data = await fetch(`./${DATA_FILE}?ts=${Date.now()}`, { cache: 'no-store' }).then(r => r.json()) }
       catch { setStatus(`missing ${DATA_FILE} — run predict_geo_coords.py`, true); return }
       data.cities.forEach(c => nameToId[c.name.toLowerCase()] = c.id)
@@ -245,7 +253,7 @@
       const s = data.stats
       const row = (k, v) => v ? `<tr><td>${k}</td><td class="num">${v.median_km}</td><td class="num">${(v.acc500 * 100).toFixed(1)}%</td></tr>` : ''
       document.querySelector('#stats').innerHTML =
-        `8k viz cities placed where the <b>smoke model</b> (trained on 7.2k strings, 3 epochs) thinks they are. Dot color = error.`
+        `8k viz cities placed where the <b>${VARIANT === 'full' ? 'full model (149k, geodesic+balance)' : 'smoke model (7.2k, 3 epochs)'}</b> thinks they are. Dot color = error.`
       document.querySelector('#stats-rows').innerHTML =
         row(`overall (n=${s.overall.n})`, s.overall) + row(`seen (n=${s.seen_in_train?.n ?? 0})`, s.seen_in_train) +
         row(`unseen (n=${s.unseen?.n ?? 0})`, s.unseen)

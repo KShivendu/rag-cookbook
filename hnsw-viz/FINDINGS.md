@@ -166,3 +166,54 @@ An independent reviewer attacked the plan; accepted findings:
   dropout, label smoothing.
 - R1-vs-smoke is scale+schedule (not pure scale); R1-vs-R2 is the clean loss
   ablation.
+
+| run | fmt | rows | median km | acc500 | country | land | cent ρ | knn10 | procrustes | B1 median km |
+|---|---|---|---|---|---|---|---|---|---|---|
+| full_full_149165_cos | full | 149165 | 153.7 | 0.9452 | 0.9187 | 0.9893 | 0.9994 | 0.5712 | 0.00282 | 313 |
+| full_full_149165_geodesic | full | 149165 | 111.8 | 0.9645 | 0.9515 | 0.9921 | 0.9995 | 0.6434 | 0.00232 | 313 |
+| full_full_149165_geodesic_bal | full | 149165 | 122.7 | 0.9604 | 0.9604 | 0.9917 | 0.9998 | 0.6135 | 0.00295 | 313 |
+| full_name_149165_geodesic | name | 149165 | 1240.6 | 0.2419 | 0.3079 | 0.9064 | 0.6813 | 0.0391 | 0.59947 | 313 |
+| full_full_1000_geodesic | full | 1000 | 2128.8 | 0.0672 | 0.1376 | 0.76 | 0.6008 | 0.0515 | 0.5379 | 350 |
+| full_full_8000_geodesic | full | 8000 | 316.3 | 0.6935 | 0.8307 | 0.9506 | 0.9539 | 0.3379 | 0.02741 | 319 |
+| full_full_30000_geodesic | full | 30000 | 185.8 | 0.869 | 0.8971 | 0.9758 | 0.9938 | 0.4955 | 0.01124 | 315 |
+
+| run | fmt | rows | median km | acc500 | country | land | cent ρ | knn10 | procrustes | B1 median km |
+|---|---|---|---|---|---|---|---|---|---|---|
+| full_full_149165_geodesic_s43 | full | 149165 | 112.5 | 0.9628 | 0.948 | 0.9909 | 0.9995 | 0.6411 | 0.00238 | 313 |
+| full_full_149165_geodesic_s44 | full | 149165 | 110.0 | 0.9654 | 0.9478 | 0.9922 | 0.9994 | 0.6467 | 0.00239 | 313 |
+| B2_probe_mxbai_ridge | full | 149165 | 830.2 | 0.2351 | 0.4213 | 0.8239 | 0.9369 | 0.1425 | 0.05557 | 0 |
+
+**F9 (full runs). The model learns sub-country geography — decisively.**
+150k train / fixed 16.5k val of unseen city names: geodesic full-string
+median **111.8 km** vs B1 country-lookup **313 km** (2.8×), acc@1000 99.3%.
+Seed-robust: 111.8 / 112.5 / 110.0 km (seeds 42/43/44 → 111.4 ± 1.3).
+Dev curve (same recipe): 1k → 2129 km · 8k → 316 · 30k → 186 · 150k → 112;
+~4× data ≈ half the error; earth-likeness saturates early (ρ 0.95 at 8k,
+0.9995 at 150k; Procrustes 0.0023; land 99.2%).
+
+**F10. Geodesic loss > 1−cos at scale: 154 → 112 km (−27%), acc@100 28→45%.**
+The antipodal-plateau diagnosis was right (and the review saved the run from
+a bf16 NaN in the original implementation). At 8k the recipe fixes alone were
+worth 789 → 316 km.
+
+**F11. Balanced sampling flattens the world.** Same-run buckets by the
+country's training count (geodesic vs geodesic+balance):
+  <20 cities:  386 → 131 km · 20-100: 212 → 134 · 100-1k: 144 → 131 ·
+  >1k: 103 → 120.
+Balance trades 17 km at the head for 255 km at the tail — median-worse
+(112→123) but uniformly accurate; best country-acc (0.960) and ρ (0.9998).
+Decision: R2 (geodesic) is the headline model; R3 (+balance) is the "fair
+map" and the checkpoint used for the Predicted Earth viz.
+
+**F12. Ablations bracketing the signal.** Name-only converges at 1241 km
+(ρ 0.68; read with 16.1% bare-name val↔train overlap) — toponymy alone is
+continent-level. B2 frozen mxbai + ridge probe: 830 km, country-acc 0.42 —
+general-purpose embeddings encode geography only coarsely-linearly; even B1
+lookup beats the probe. Fine-tuning is where the 7.4× comes from.
+
+**Predicted Earth (viz 8k, R3 ckpt): 122 km median (smoke was 930), unseen
+122.9, acc@1000 99.2%. Antipodal Pacific failures gone; residual worst are
+genuinely ambiguous (Christmas Island 14.7k km; Soviet-named Far-East towns
+pulled toward western Russia). map_viz_pred.html?d=full.**
+
+Series cost: ~11 Modal A10G runs ≈ $2.

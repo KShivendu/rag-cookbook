@@ -106,14 +106,14 @@ def baselines(tr_country, tr_lat, tr_lon, va_country, va_lat, va_lon) -> dict:
 # ------------------------------------------------------------- training --
 def train_eval(texts_tr, xyz_tr, texts_va, xyz_va, la_va, lo_va,
                epochs: int, batch: int, lr: float, device: str, max_len: int = 48,
-               loss_kind: str = "geodesic", sample_w=None) -> dict:
+               loss_kind: str = "geodesic", sample_w=None, train_seed: int = SEED) -> dict:
     """Runs locally (wiring) or inside the Modal container. Returns metrics +
     val predictions; everything JSON-native."""
     import torch
     from torch import nn
     from transformers import AutoModel, AutoTokenizer
 
-    torch.manual_seed(SEED)
+    torch.manual_seed(train_seed)
     tok = AutoTokenizer.from_pretrained(MODEL_NAME)
     enc = AutoModel.from_pretrained(MODEL_NAME)
 
@@ -162,7 +162,7 @@ def train_eval(texts_tr, xyz_tr, texts_va, xyz_va, la_va, lo_va,
 
     history = []
     t0 = time.time()
-    rng = np.random.default_rng(SEED)
+    rng = np.random.default_rng(train_seed)
     for ep in range(epochs):
         # balanced mode: bootstrap-resample by weight; else plain permutation
         order = (rng.choice(n, size=n, replace=True, p=sample_w)
@@ -219,14 +219,14 @@ try:
 
     @_app.function(gpu="A10G", image=_img, timeout=5400, volumes={"/ckpt": _vol})
     def _train_remote(payload: bytes, epochs: int, batch: int, lr: float, tag: str,
-                      loss_kind: str = "geodesic"):
+                      loss_kind: str = "geodesic", train_seed: int = SEED):
         z = np.load(io.BytesIO(payload), allow_pickle=True)
         sw = z["sample_w"] if "sample_w" in z.files else None
         res, weights = train_eval(
             list(z["texts_tr"]), z["xyz_tr"], list(z["texts_va"]),
             z["xyz_va"], z["la_va"], z["lo_va"],
             epochs=epochs, batch=batch, lr=lr, device="cuda",
-            loss_kind=loss_kind, sample_w=sw)
+            loss_kind=loss_kind, sample_w=sw, train_seed=train_seed)
         Path(f"/ckpt/{tag}.pt").write_bytes(weights)
         _vol.commit()
         return res
@@ -251,6 +251,8 @@ def main() -> None:
     p.add_argument("--balance", action="store_true",
                    help="sample training batches with weight 1/sqrt(country_count)")
     p.add_argument("--limit", type=int, default=0, help="override train-pool size (dev curve)")
+    p.add_argument("--train-seed", type=int, default=SEED,
+                   help="training randomness only; the data split stays at SEED=42")
     p.add_argument("--out-dir", default="geo_model_runs")
     args = p.parse_args()
 
@@ -303,7 +305,8 @@ def main() -> None:
     out_dir = Path(args.out_dir); out_dir.mkdir(exist_ok=True)
     for fmt in [f.strip() for f in args.formats.split(",") if f.strip()]:
         texts = full_texts if fmt == "full" else names
-        tag = f"{stage}_{fmt}_{len(tr_idx)}_{args.loss}" + ("_bal" if args.balance else "")
+        tag = (f"{stage}_{fmt}_{len(tr_idx)}_{args.loss}" + ("_bal" if args.balance else "")
+               + (f"_s{args.train_seed}" if args.train_seed != SEED else ""))
         print(f"--- run {tag} ---", flush=True)
         if remote:
             if not _HAS_MODAL:
@@ -316,16 +319,17 @@ def main() -> None:
                 kw["sample_w"] = sample_w
             np.savez_compressed(buf, **kw)
             with modal.enable_output(), _app.run():
-                res = _train_remote.remote(buf.getvalue(), epochs, batch, args.lr, tag, args.loss)
+                res = _train_remote.remote(buf.getvalue(), epochs, batch, args.lr, tag, args.loss, args.train_seed)
         else:
             res, _w = train_eval(list(texts[sl_tr]), xyz[sl_tr], list(texts[sl_va]), xyz[sl_va],
                                  lat[sl_va], lon[sl_va], epochs=epochs, batch=batch,
-                                 lr=args.lr, device="cpu", loss_kind=args.loss, sample_w=sample_w)
+                                 lr=args.lr, device="cpu", loss_kind=args.loss, sample_w=sample_w,
+                                 train_seed=args.train_seed)
         record = {"tag": tag, "stage": stage, "format": fmt, "model": MODEL_NAME,
                   "rows": len(tr_idx), "epochs": epochs, "batch": batch, "lr": args.lr,
                   "loss": args.loss, "balance": bool(args.balance),
                   "name_overlap": round(name_overlap, 4),
-                  "seed": SEED, "baselines": base,
+                  "seed": SEED, "train_seed": args.train_seed, "baselines": base,
                   # NOTE: val_names stays the FULL string even for fmt=name —
                   # eval_geo_model.py parses country from it. Do not "fix".
                   "val_names": list(full_texts[sl_va]), "val_lat": [float(x) for x in lat[sl_va]],
