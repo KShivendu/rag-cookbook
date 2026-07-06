@@ -443,3 +443,29 @@ This file captures what was changed in recent agent sessions so you don't have t
   map_viz_gl.html ("Semantic atlas →").
 - 16 labels e.g.: Latin America, Anglophone countries, Iberian & Lusophone,
   Central/Eastern Europe, Middle East / South Asia, Nordic, China, Japan.
+
+## Session update (latest - semantic atlas v2: measured + beautiful)
+
+- v1 semantic_map.html judged ugly; v2 rebuilds it with measured truthfulness.
+- `build_semantic_map_v2.py`:
+  - countries clustered in the FULL 1024-d space (semantic, not 2D-cosmetic);
+    states = sub-KMeans per country (high-D), cheap dominant-country labels.
+  - three 2D layouts scored against high-D: global UMAP, global PaCMAP, and
+    hierarchical (MDS on country-centroid cosine distances + per-country local
+    UMAP inside sqrt(size) discs with overlap relaxation).
+  - fidelity metrics (in JSON + shown in viz): sklearn trustworthiness, 10-NN
+    recall, territory purity (2D neighbors share high-D country), Spearman rho
+    of centroid distances. Results (8k):
+      umap  trust .983 knn .494 purity .894 rho .459 -> .760
+      pacmap trust .979 knn .456 purity .892 rho .672 -> .780
+      hier  trust .977 knn .486 purity .998 rho .810 -> .835  (winner)
+    i.e. hierarchical layout costs ~nothing locally and is far more truthful
+    globally — and gives contiguous organic territories.
+- `relabel_semantic_map.py`: in-place claude -p country relabel (keeps metrics).
+- `semantic_map_v2.html`: map_viz_gl shell (controls/panel/mobile) + beauty:
+  turf concave→buffer organic country hulls with glow borders, dashed state
+  hulls, token_map-style label LOD (country fade 3.2–5.4, states band 3–7.6),
+  metrics chip, hover shows city + country + state, click-to-traverse, search
+  (autocomplete + free text), globe default. Geo map nav now points to v2.
+- Verified: "cherry blossom temple town" -> Tokyo/Sakurai(Nara)/Saijō;
+  Chiapas query -> all-Chiapas Top-K inside its territory.
