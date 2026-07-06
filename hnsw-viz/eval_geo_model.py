@@ -82,12 +82,32 @@ def evaluate(run: dict, ref_xyz, ref_country) -> dict:
 
     _, _, disparity = procrustes(t_xyz, p_xyz)
 
-    return {"median_km": round(float(np.median(haversine_km(p_lat, p_lon, t_lat, t_lon))), 1),
-            "acc500": round(float((haversine_km(p_lat, p_lon, t_lat, t_lon) <= 500).mean()), 4),
-            "country_acc": round(country_acc, 4), "land_frac": round(land_frac, 4),
-            "cent_rho": round(rho, 4) if rho is not None else None,
-            "knn10": round(knn10, 4), "procrustes": round(float(disparity), 5),
-            "n_val": len(names)}
+    out = {"median_km": round(float(np.median(haversine_km(p_lat, p_lon, t_lat, t_lon))), 1),
+           "acc500": round(float((haversine_km(p_lat, p_lon, t_lat, t_lon) <= 500).mean()), 4),
+           "country_acc": round(country_acc, 4), "land_frac": round(land_frac, 4),
+           "cent_rho": round(rho, 4) if rho is not None else None,
+           "knn10": round(knn10, 4), "procrustes": round(float(disparity), 5),
+           "n_val": len(names)}
+
+    # by-country-TRAIN-frequency buckets (global-split runs only): the only
+    # way to see whether balanced sampling helped the tail vs just moving the
+    # median. Buckets by # training cities of the val city's country.
+    if run.get("loss"):
+        from collections import Counter
+        from train_geo_model import load_rows
+        full_texts, _, tr_countries, _, _ = load_rows("geo_dataset.parquet", None)
+        n_va_g = int(len(full_texts) * 0.10)
+        pool_c = tr_countries[n_va_g:][:run["rows"]]
+        cnt = Counter(pool_c)
+        km_all = haversine_km(p_lat, p_lon, t_lat, t_lon)
+        buckets = {"<20": [], "20-100": [], "100-1k": [], ">1k": []}
+        for i, c in enumerate(tgt_country):
+            k = cnt.get(c, 0)
+            b = "<20" if k < 20 else "20-100" if k < 100 else "100-1k" if k < 1000 else ">1k"
+            buckets[b].append(km_all[i])
+        out["by_train_freq"] = {b: {"n": len(v), "median_km": round(float(np.median(v)), 1)}
+                                for b, v in buckets.items() if v}
+    return out
 
 
 def main() -> None:

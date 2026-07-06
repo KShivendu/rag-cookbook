@@ -146,3 +146,23 @@ rendered them at predicted positions on the real basemap:
   shift median 952 km, ≤500 km for 22%, >2,000 km for 19%.
 Artifacts: map_viz_pred.html (dots by error, error-lines, predicted-borders
 toggle), pred_coords_smoke_8000.json.
+
+### Protocol amendments before the full run (adversarial review, 2 rounds)
+An independent reviewer attacked the plan; accepted findings:
+- **Launch-blocking bug**: geodesic `arccos(clamp(d, ±1∓1e-6))` computed under
+  bf16 autocast — bf16 eps ≈ 8e-3 rounds the clamp bounds to exactly ±1, so
+  arccos'(±1)=∞ → NaN risk. Fixed: loss in fp32 outside autocast using the
+  numerically-standard central angle `atan2(‖v×y‖, v·y)`; + grad-clip 1.0.
+- Warmup off-by-one (first step at lr=0) fixed with (s+1)/warm.
+- Global fixed val (10% of parquet) confirmed; dev-curve subsets are nested.
+- fmt=name leaks duplicate bare names across the split (dedup is full-string):
+  logged as `name_overlap` per run; R4 to be read with it.
+- eval_geo_model.py now buckets val error by the country's TRAIN frequency
+  (<20 / 20-100 / 100-1k / >1k) — required to judge whether balancing helps
+  the tail vs just moving the median.
+- Deferred to decision time (not launch-blocking): B2 frozen-mxbai probe on
+  the global val; 2 extra seeds for the winning config before any headline.
+- Rejected as over-engineering: vMF / country-classification head, state-token
+  dropout, label smoothing.
+- R1-vs-smoke is scale+schedule (not pure scale); R1-vs-R2 is the clean loss
+  ablation.

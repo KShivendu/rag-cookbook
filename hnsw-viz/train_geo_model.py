@@ -105,7 +105,8 @@ def baselines(tr_country, tr_lat, tr_lon, va_country, va_lat, va_lon) -> dict:
 
 # ------------------------------------------------------------- training --
 def train_eval(texts_tr, xyz_tr, texts_va, xyz_va, la_va, lo_va,
-               epochs: int, batch: int, lr: float, device: str, max_len: int = 48) -> dict:
+               epochs: int, batch: int, lr: float, device: str, max_len: int = 48,
+               loss_kind: str = "geodesic", sample_w=None) -> dict:
     """Runs locally (wiring) or inside the Modal container. Returns metrics +
     val predictions; everything JSON-native."""
     import torch
@@ -133,9 +134,17 @@ def train_eval(texts_tr, xyz_tr, texts_va, xyz_va, la_va, lo_va,
     opt = torch.optim.AdamW([
         {"params": model.enc.parameters(), "lr": lr},
         {"params": model.head.parameters(), "lr": lr * 20}])
-    y_tr = torch.tensor(xyz_tr)
+    y_tr = torch.tensor(np.ascontiguousarray(xyz_tr))
     n = len(texts_tr)
     steps_per_epoch = math.ceil(n / batch)
+    # cosine decay with 5% warmup
+    total_steps = max(1, steps_per_epoch * epochs)
+    warm = max(1, int(total_steps * 0.05))
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: (s + 1) / warm if s < warm
+        else 0.5 * (1 + math.cos(math.pi * (s - warm) / max(1, total_steps - warm))))
+    if sample_w is not None:
+        sample_w = np.asarray(sample_w, dtype=np.float64)
+        sample_w = sample_w / sample_w.sum()
 
     def encode(txts):
         return tok(txts, padding=True, truncation=True, max_length=max_len, return_tensors="pt")
@@ -155,7 +164,9 @@ def train_eval(texts_tr, xyz_tr, texts_va, xyz_va, la_va, lo_va,
     t0 = time.time()
     rng = np.random.default_rng(SEED)
     for ep in range(epochs):
-        order = rng.permutation(n)
+        # balanced mode: bootstrap-resample by weight; else plain permutation
+        order = (rng.choice(n, size=n, replace=True, p=sample_w)
+                 if sample_w is not None else rng.permutation(n))
         tot = 0.0
         for s in range(steps_per_epoch):
             idx = order[s * batch:(s + 1) * batch]
@@ -164,8 +175,18 @@ def train_eval(texts_tr, xyz_tr, texts_va, xyz_va, la_va, lo_va,
             y = y_tr[idx].to(device)
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_bf16):
                 v = model(ids, mask)
-                loss = (1.0 - (v * y).sum(1)).mean()
-            opt.zero_grad(); loss.backward(); opt.step()
+            # loss in fp32 OUTSIDE autocast: bf16 eps (~8e-3) makes clamp(±1∓1e-6)
+            # a no-op and arccos'(±1)=inf → NaN. atan2(‖v×y‖, v·y) is the
+            # numerically-standard central angle, stable everywhere.
+            v32, y32 = v.float(), y.float()
+            d = (v32 * y32).sum(1)
+            if loss_kind == "geodesic":
+                loss = torch.atan2(torch.cross(v32, y32, dim=1).norm(dim=1), d).mean()
+            else:  # "cos"
+                loss = (1.0 - d).mean()
+            opt.zero_grad(); loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step(); sched.step()
             tot += loss.item()
         pv = predict(texts_va)
         pl, pg = xyz_to_latlon(pv)
@@ -197,12 +218,15 @@ try:
             .pip_install("torch==2.4.1", "transformers==4.44.2", "numpy"))
 
     @_app.function(gpu="A10G", image=_img, timeout=5400, volumes={"/ckpt": _vol})
-    def _train_remote(payload: bytes, epochs: int, batch: int, lr: float, tag: str):
+    def _train_remote(payload: bytes, epochs: int, batch: int, lr: float, tag: str,
+                      loss_kind: str = "geodesic"):
         z = np.load(io.BytesIO(payload), allow_pickle=True)
+        sw = z["sample_w"] if "sample_w" in z.files else None
         res, weights = train_eval(
             list(z["texts_tr"]), z["xyz_tr"], list(z["texts_va"]),
             z["xyz_va"], z["la_va"], z["lo_va"],
-            epochs=epochs, batch=batch, lr=lr, device="cuda")
+            epochs=epochs, batch=batch, lr=lr, device="cuda",
+            loss_kind=loss_kind, sample_w=sw)
         Path(f"/ckpt/{tag}.pt").write_bytes(weights)
         _vol.commit()
         return res
@@ -223,6 +247,10 @@ def main() -> None:
     p.add_argument("--epochs", type=int, default=0, help="override")
     p.add_argument("--batch", type=int, default=256)
     p.add_argument("--lr", type=float, default=2e-5)
+    p.add_argument("--loss", choices=["geodesic", "cos"], default="geodesic")
+    p.add_argument("--balance", action="store_true",
+                   help="sample training batches with weight 1/sqrt(country_count)")
+    p.add_argument("--limit", type=int, default=0, help="override train-pool size (dev curve)")
     p.add_argument("--out-dir", default="geo_model_runs")
     args = p.parse_args()
 
@@ -231,45 +259,76 @@ def main() -> None:
     elif args.smoke:
         limit, epochs, batch, remote, stage = 8000, 3, args.batch, True, "smoke"
     elif args.full:
-        limit, epochs, batch, remote, stage = None, 4, args.batch, True, "full"
+        limit, epochs, batch, remote, stage = None, 8, args.batch, True, "full"
     else:
         raise SystemExit("pick one of --wiring / --smoke / --full")
+    if args.limit:
+        limit = args.limit
     if args.epochs:
         epochs = args.epochs
 
-    full_texts, names, countries, lat, lon = load_rows(args.parquet, limit)
-    n = len(full_texts)
-    n_va = max(30, int(n * 0.10))
-    sl_va, sl_tr = slice(0, n_va), slice(n_va, None)
+    # GLOBAL split: val = first 10% of the FULL shuffled parquet, fixed across
+    # all stages/sizes so every run (smoke, dev-curve, full) is directly
+    # comparable. Training samples come from the remaining pool.
+    full_texts, names, countries, lat, lon = load_rows(args.parquet, None)
+    full_texts = np.array(full_texts, dtype=object)
+    names = np.array(names, dtype=object)
+    countries = np.array(countries, dtype=object)
+    N = len(full_texts)
+    n_va = int(N * 0.10)
+    tr_pool = np.arange(n_va, N)
+    tr_idx = tr_pool if limit is None else tr_pool[:limit]
+    va_idx = np.arange(0, n_va)
+    if args.wiring:
+        va_idx = va_idx[:60]
     xyz = latlon_to_xyz(lat, lon)
-    print(f"stage={stage} rows={n} (train {n - n_va} / val {n_va}) epochs={epochs}")
+    sl_va, sl_tr = va_idx, tr_idx  # numpy fancy-index "slices"
+    print(f"stage={stage} train={len(tr_idx)} val={len(va_idx)} (global val of {n_va}) epochs={epochs}")
+    # name-only leakage: dedup is on the FULL string, so bare city names can
+    # repeat across the split. Report the overlap so R4 is read honestly.
+    name_overlap = float(np.mean([x in set(names[sl_tr]) for x in names[sl_va]]))
+    print(f"bare-name val↔train overlap: {name_overlap:.3f}")
 
     base = baselines(countries[sl_tr], lat[sl_tr], lon[sl_tr],
                      countries[sl_va], lat[sl_va], lon[sl_va])
     print("baselines:", json.dumps(base, indent=None))
 
+    # optional country-balanced sampling weights (over the train subset)
+    sample_w = None
+    if args.balance:
+        from collections import Counter
+        cnt = Counter(countries[sl_tr])
+        sample_w = np.array([1.0 / math.sqrt(cnt[c]) for c in countries[sl_tr]])
+
     out_dir = Path(args.out_dir); out_dir.mkdir(exist_ok=True)
     for fmt in [f.strip() for f in args.formats.split(",") if f.strip()]:
         texts = full_texts if fmt == "full" else names
-        tag = f"{stage}_{fmt}_{n}"
+        tag = f"{stage}_{fmt}_{len(tr_idx)}_{args.loss}" + ("_bal" if args.balance else "")
         print(f"--- run {tag} ---", flush=True)
         if remote:
             if not _HAS_MODAL:
                 raise SystemExit("pip install modal")
             buf = io.BytesIO()
-            np.savez_compressed(buf, texts_tr=np.array(texts[sl_tr], dtype=object),
-                                xyz_tr=xyz[sl_tr], texts_va=np.array(texts[sl_va], dtype=object),
-                                xyz_va=xyz[sl_va], la_va=lat[sl_va], lo_va=lon[sl_va])
+            kw = dict(texts_tr=np.array(texts[sl_tr], dtype=object),
+                      xyz_tr=xyz[sl_tr], texts_va=np.array(texts[sl_va], dtype=object),
+                      xyz_va=xyz[sl_va], la_va=lat[sl_va], lo_va=lon[sl_va])
+            if sample_w is not None:
+                kw["sample_w"] = sample_w
+            np.savez_compressed(buf, **kw)
             with modal.enable_output(), _app.run():
-                res = _train_remote.remote(buf.getvalue(), epochs, batch, args.lr, tag)
+                res = _train_remote.remote(buf.getvalue(), epochs, batch, args.lr, tag, args.loss)
         else:
-            res, _w = train_eval(texts[sl_tr], xyz[sl_tr], texts[sl_va], xyz[sl_va],
+            res, _w = train_eval(list(texts[sl_tr]), xyz[sl_tr], list(texts[sl_va]), xyz[sl_va],
                                  lat[sl_va], lon[sl_va], epochs=epochs, batch=batch,
-                                 lr=args.lr, device="cpu")
+                                 lr=args.lr, device="cpu", loss_kind=args.loss, sample_w=sample_w)
         record = {"tag": tag, "stage": stage, "format": fmt, "model": MODEL_NAME,
-                  "rows": n, "epochs": epochs, "batch": batch, "lr": args.lr,
+                  "rows": len(tr_idx), "epochs": epochs, "batch": batch, "lr": args.lr,
+                  "loss": args.loss, "balance": bool(args.balance),
+                  "name_overlap": round(name_overlap, 4),
                   "seed": SEED, "baselines": base,
-                  "val_names": full_texts[sl_va], "val_lat": [float(x) for x in lat[sl_va]],
+                  # NOTE: val_names stays the FULL string even for fmt=name —
+                  # eval_geo_model.py parses country from it. Do not "fix".
+                  "val_names": list(full_texts[sl_va]), "val_lat": [float(x) for x in lat[sl_va]],
                   "val_lon": [float(x) for x in lon[sl_va]], **res}
         out = out_dir / f"{tag}.json"
         out.write_text(json.dumps(record), encoding="utf-8")

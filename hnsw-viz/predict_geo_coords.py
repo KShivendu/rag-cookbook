@@ -31,6 +31,8 @@ def main() -> None:
     p.add_argument("--parquet", default="geo_dataset.parquet")
     p.add_argument("--train-rows", type=int, default=8000,
                    help="row limit the ckpt was trained with (for seen-flag)")
+    p.add_argument("--split", choices=["v1", "global"], default="v1",
+                   help="v1 = pre-global-split ckpts (the first smoke); global = new ckpts")
     p.add_argument("--out", default="pred_coords_smoke_8000.json")
     args = p.parse_args()
 
@@ -43,9 +45,15 @@ def main() -> None:
     assert len(names) == len(geo)
 
     # reconstruct the model's training split for the seen-in-training flag
-    full_texts, _, _, _, _ = load_rows(args.parquet, args.train_rows, seed=SEED)
-    n_va = max(30, int(len(full_texts) * 0.10))
-    train_set = set(full_texts[n_va:])
+    if args.split == "v1":
+        full_texts, _, _, _, _ = load_rows(args.parquet, args.train_rows, seed=SEED)
+        n_va = max(30, int(len(full_texts) * 0.10))
+        train_set = set(full_texts[n_va:])
+    else:  # global split (see train_geo_model.py main)
+        full_texts, _, _, _, _ = load_rows(args.parquet, None, seed=SEED)
+        n_va = int(len(full_texts) * 0.10)
+        pool = full_texts[n_va:]
+        train_set = set(pool[:args.train_rows] if args.train_rows else pool)
 
     tok = AutoTokenizer.from_pretrained(MODEL_NAME)
 
