@@ -8,7 +8,9 @@
 # Stages exactly like deploy.sh (same ASSETS + transform.py), then:
 #   - page goes to <t>.html with <base href="/lab/<t>/">, so relative URLs work at /lab/<t>
 #     with no trailing slash (Next.js strips it on the blog)
-#   - files > 20 MB go to R2, and the page loads them by absolute Worker URL (skips Vercel)
+#   - files > 20 MB are packed as int8 (.q8, ~4x smaller; deploy/q8pack.py), go to R2, and the
+#     page loads them by absolute Worker URL (skips Vercel). q8unpack.js, injected before the
+#     page scripts, rebuilds the original float32 file in the browser, so feder is unchanged.
 set -euo pipefail
 cd "$(dirname "$0")/.."                     # -> hnsw-viz/
 SRC="$(pwd)"
@@ -33,12 +35,15 @@ for t in "${TARGETS[@]}"; do
   page="$DIST/lab/$t.html"
   cp "$SRC/${SRCFILE[$t]}" "$page"
   python3 "$SRC/deploy/transform.py" "$t" "$page"
-  sed -i "0,/<head>/s##<head>\n  <base href=\"/lab/$t/\">#" "$page"
+  sed -i "0,/<head>/s##<head>\n  <base href=\"/lab/$t/\">\n  <script src=\"q8unpack.js\"></script>#" "$page"
+  cp "$SRC/deploy/cloudflare/q8unpack.js" "$st/"
   for a in ${ASSETS[$t]}; do
     if [ "$(stat -Lc %s "$SRC/$a")" -gt $BIG_LIMIT ]; then
-      BIGS+=("lab/$t/$a|$SRC/$a")
-      sed -i "s#'$a'#'$ORIGIN/lab/$t/$a'#g" "$page"   # absolute URL -> fetched from the Worker directly
-      echo "  $t: $a ($(du -hL "$SRC/$a" | cut -f1)) -> R2"
+      mkdir -p "$SRC/.q8"
+      uv run --no-project --with faiss-cpu --with numpy python "$SRC/deploy/q8pack.py" "$SRC/$a" "$SRC/.q8/$a.q8" --verify
+      BIGS+=("lab/$t/$a.q8|$SRC/.q8/$a.q8")
+      sed -i "s#'$a'#'$ORIGIN/lab/$t/$a.q8'#g" "$page"   # absolute URL -> fetched from the Worker directly
+      echo "  $t: $a ($(du -hL "$SRC/$a" | cut -f1)) -> int8 $(du -h "$SRC/.q8/$a.q8" | cut -f1) -> R2"
     else
       cp -L "$SRC/$a" "$st/"
     fi

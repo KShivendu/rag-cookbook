@@ -1,0 +1,98 @@
+Downloading onnxruntime (16.6MiB)
+Downloading hf-xet (4.0MiB)
+ Downloaded hf-xet
+ Downloaded onnxruntime
+Installed 27 packages in 47ms
+[   0.0s] 8000 cities, e.g. 'Groby, England, United Kingdom', 'Ordino, Ordino, Andorra'
+[   0.1s] reference mxbai vectors from the live index: (8000, 1024)
+[   0.3s] == mxbai-large q8 (the query model today) (337.0 MB)
+[ 415.9s]    dim=1024 overlap@10=8.45/10 country@10=8.86/10 embed 8k names in 287.4s
+[ 415.9s] == bge-small-en-v1.5 q8 (33.8 MB)
+[ 476.9s]    dim=384 overlap@10=4.47/10 country@10=7.59/10 embed 8k names in 43.8s
+[ 476.9s] == mxbai-embed-xsmall-v1 q8 (24.4 MB)
+[ 509.6s]    dim=384 overlap@10=4.50/10 country@10=8.73/10 embed 8k names in 22.6s
+[ 509.6s] == all-MiniLM-L6-v2 q8 (22.8 MB)
+[ 536.8s]    dim=384 overlap@10=4.51/10 country@10=9.06/10 embed 8k names in 16.5s
+[ 536.8s] == paraphrase-MiniLM-L3-v2 q8 (17.4 MB)
+[ 558.7s]    dim=384 overlap@10=4.30/10 country@10=8.77/10 embed 8k names in 13.5s
+[ 558.7s] == potion-base-8M (30.2 MB)
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files:  10%|█         | 1/10 [00:02<00:19,  2.19s/it]Fetching 10 files:  40%|████      | 4/10 [00:28<00:45,  7.51s/it]Fetching 10 files: 100%|██████████| 10/10 [00:28<00:00,  2.84s/it]
+[ 589.0s]    dim=256 overlap@10=4.81/10 country@10=8.86/10 embed 8k names in 0.2s
+[ 589.0s] == potion-base-4M (15.1 MB)
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files:  10%|█         | 1/10 [00:00<00:08,  1.05it/s]Fetching 10 files:  40%|████      | 4/10 [00:09<00:14,  2.38s/it]Fetching 10 files:  60%|██████    | 6/10 [00:12<00:07,  2.00s/it]Fetching 10 files: 100%|██████████| 10/10 [00:12<00:00,  1.21s/it]
+[ 601.8s]    dim=128 overlap@10=4.62/10 country@10=8.69/10 embed 8k names in 0.1s
+[ 601.8s] == potion-base-2M (7.6 MB)
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files:  10%|█         | 1/10 [00:00<00:06,  1.38it/s]Fetching 10 files:  40%|████      | 4/10 [00:07<00:12,  2.08s/it]Fetching 10 files: 100%|██████████| 10/10 [00:07<00:00,  1.27it/s]
+[ 610.5s]    dim=64 overlap@10=4.08/10 country@10=7.93/10 embed 8k names in 0.2s
+[ 611.0s] reference mxbai-large (index): country@10=8.76/10
+[ 611.0s] == index storage: int8 / binary of the mxbai vectors
+[ 611.8s]    float32 (today)         32.8 MB  overlap@10=10.00/10 country@10=8.76/10
+[ 612.3s]    int8 per-dim scale       8.2 MB  overlap@10=9.96/10 country@10=8.76/10
+[ 612.6s]    binary (sign bits)       1.0 MB  overlap@10=7.11/10 country@10=8.41/10
+
+=== neighbours of named cities (top 5)
+
+* Salyan, Salyan District, Azerbaijan
+   mxbai-large (index)                      Salavan (Laos), Zangilan (Azerbaijan), Salzano (Italy), Gilgilçay (Azerbaijan), Saran (Kazakhstan)
+   mxbai-large q8 (the query model today)   Salavan (Laos), Salzano (Italy), Gilgilçay (Azerbaijan), Saran (Kazakhstan), Qal‘ah-ye Shahr (Afghanistan)
+   bge-small-en-v1.5 q8                     Salavan (Laos), Abovyan (Armenia), Sali (Croatia), Salzano (Italy), Tairov (Armenia)
+   mxbai-embed-xsmall-v1 q8                 Yanıqlı (Azerbaijan), Samur (Azerbaijan), Mughan (Azerbaijan), Cahri (Azerbaijan), Zangilan (Azerbaijan)
+   all-MiniLM-L6-v2 q8                      Yanıqlı (Azerbaijan), Samur (Azerbaijan), Mughan (Azerbaijan), Cahri (Azerbaijan), Zangilan (Azerbaijan)
+   paraphrase-MiniLM-L3-v2 q8               Abovyan (Armenia), Samur (Azerbaijan), Sali (Croatia), Chepelare (Bulgaria), Qabaqçöl (Azerbaijan)
+   potion-base-8M                           Salinas (Puerto Rico), Salavan (Laos), Dukhān (Qatar), Balad (Iraq), Sāmarrā’ (Iraq)
+   potion-base-4M                           Dukhān (Qatar), Abovyan (Armenia), Zyrya (Azerbaijan), Khūsf (Iran), Khojasan (Azerbaijan)
+   potion-base-2M                           Dukhān (Qatar), Schaan (Liechtenstein), San Mariano (Philippines), San Antonio (Philippines), Heshan (China)
+
+=== free-text queries (top 5 cities)
+
+* 'coastal town with volcanoes'
+   mxbai-large q8 (the query model today)   Cockburn Town (Turks and Caicos Islands), Yagoshima (Japan), Isangel (Vanuatu), Llucmajor (Spain), Samos (Greece)
+   bge-small-en-v1.5 q8                     Sandy Point Town (Saint Kitts and Nevis), Pavée (Saint Lucia), Castries (Saint Lucia), Dieppe Bay Town (Saint Kitts and Nevis), Salve (Italy)
+   mxbai-embed-xsmall-v1 q8                 Charvensod (Italy), Corralillo (Cuba), Saltangará (Faroe Islands), Valadares (Portugal), Road Town (British Virgin Islands)
+   all-MiniLM-L6-v2 q8                      Charvensod (Italy), Saltangará (Faroe Islands), Friendly Village (Saint Vincent and the Grenadines), Road Town (British Virgin Islands), Dieppe Bay Town (Saint Kitts and Nevis)
+   paraphrase-MiniLM-L3-v2 q8               Road Town (British Virgin Islands), Mouyassué (Ivory Coast), Belpasso (Italy), Dunmore Town (Bahamas), Aniassué (Ivory Coast)
+   potion-base-8M                           Road Town (British Virgin Islands), Laguna Beach (United States), Dunmore Town (Bahamas), Cruz Bay (U.S. Virgin Islands), West Island (Cocos Islands)
+   potion-base-4M                           Road Town (British Virgin Islands), Laguna Beach (United States), Greymouth (New Zealand), West Island (Cocos Islands), Cruz Bay (U.S. Virgin Islands)
+   potion-base-2M                           Greymouth (New Zealand), Road Town (British Virgin Islands), Covelo (Spain), San Francisco del Norte (Nicaragua), Pantón (Spain)
+
+* 'capital of Japan'
+   mxbai-large q8 (the query model today)   Tokyo (Japan), Ōji (Japan), Hamura (Japan), Motoyoyogichō (Japan), Tama (Japan)
+   bge-small-en-v1.5 q8                     Tokyo (Japan), Fukushima (Japan), Nasushiobara (Japan), Komori (Japan), Tokoname (Japan)
+   mxbai-embed-xsmall-v1 q8                 Tama (Japan), Hamura (Japan), Tokyo (Japan), Sakai (Japan), Ōji (Japan)
+   all-MiniLM-L6-v2 q8                      Tama (Japan), Tokyo (Japan), Nakagawa (Japan), Sakai (Japan), Ōji (Japan)
+   paraphrase-MiniLM-L3-v2 q8               Tokyo (Japan), Ōkubo (Japan), Kamiya (Japan), Kiba (Japan), Hamura (Japan)
+   potion-base-8M                           Tokyo (Japan), Kita (Japan), Kiba (Japan), Ōji (Japan), Nakagawa (Japan)
+   potion-base-4M                           Tokyo (Japan), Kiba (Japan), Kita (Japan), Nakagawa (Japan), Ōji (Japan)
+   potion-base-2M                           Page (Australia), Red Hill (Australia), Garran (Australia), Dengzhou (China), Oxley (Australia)
+
+* 'ski resort in the Alps'
+   mxbai-large q8 (the query model today)   Champdepraz (Italy), Traunkirchen (Austria), Mogelsberg (Switzerland), Tanay (Switzerland), Wendling (Austria)
+   bge-small-en-v1.5 q8                     Alpine (Canada), Interlaken (Switzerland), Grächen (Switzerland), Zürich (Kreis 7) / Fluntern (Switzerland), Sochi (Russia)
+   mxbai-embed-xsmall-v1 q8                 Steinach am Brenner (Austria), Jenbach (Austria), Grächen (Switzerland), Saillon (Switzerland), Wetzikon (Switzerland)
+   all-MiniLM-L6-v2 q8                      Steinach am Brenner (Austria), Aldrans (Austria), Jenbach (Austria), Angerberg (Austria), Mollens (Switzerland)
+   paraphrase-MiniLM-L3-v2 q8               Alpine (Canada), Panorama Hills (Canada), Rasines (Spain), Hillside (United States), Traunkirchen (Austria)
+   potion-base-8M                           Berwang (Austria), Angerberg (Austria), Aldrans (Austria), Pettnau (Austria), Eschenau (Austria)
+   potion-base-4M                           Alpine (Canada), Berwang (Austria), Angerberg (Austria), Eschenau (Austria), Pettnau (Austria)
+   potion-base-2M                           Alpine (Canada), Cusino (Italy), Eschenau (Austria), Piazzolo (Italy), Villa (Italy)
+
+* 'birthplace of samba'
+   mxbai-large q8 (the query model today)   Ibotirama (Brazil), Remanso (Brazil), Canas (Brazil), Alcobaça (Brazil), Baixa Grande (Brazil)
+   bge-small-en-v1.5 q8                     Bambuí (Brazil), Aiuruoca (Brazil), Taperoá (Brazil), Curralinhos (Brazil), Santa Bárbara do Tugúrio (Brazil)
+   mxbai-embed-xsmall-v1 q8                 Basarabi (Romania), Bhulath Gharbi (India), Jhol (Pakistan), Bsharri (Lebanon), Kochkor-Ata (Kyrgyzstan)
+   all-MiniLM-L6-v2 q8                      Kochkor-Ata (Kyrgyzstan), Bsharri (Lebanon), Nawabshah (Pakistan), Basarabi (Romania), Bašaid (Serbia)
+   paraphrase-MiniLM-L3-v2 q8               Ranérou (Senegal), Posto da Mata (Brazil), Canarana (Brazil), Jandaíra (Brazil), Supatá (Colombia)
+   potion-base-8M                           Mombuca (Brazil), Novais (Brazil), Vila Maria (Brazil), Perus (Brazil), Vila Matilde (Brazil)
+   potion-base-4M                           Kālimpong (India), Vogošća (Bosnia and Herzegovina), San Agustin (Peru), Rosslyn Park (Australia), Kranskop (South Africa)
+   potion-base-2M                           Cachoeiras de Macacu (Brazil), Vogošća (Bosnia and Herzegovina), San Agustin (Peru), Bridgewater (Canada), Mombuca (Brazil)
+
+=== summary
+model                                        MB  dim overlap@10 country@10
+mxbai-large q8 (the query model today)    337.0 1024       8.45       8.86
+bge-small-en-v1.5 q8                       33.8  384       4.47       7.59
+mxbai-embed-xsmall-v1 q8                   24.4  384       4.50       8.73
+all-MiniLM-L6-v2 q8                        22.8  384       4.51       9.06
+paraphrase-MiniLM-L3-v2 q8                 17.4  384       4.30       8.77
+potion-base-8M                             30.2  256       4.81       8.86
+potion-base-4M                             15.1  128       4.62       8.69
+potion-base-2M                              7.6   64       4.08       7.93
+(mxbai-large index itself)                      1024      10.00       8.76

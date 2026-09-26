@@ -1,9 +1,9 @@
 // lab-viz: HNSW + IVF map viz at /lab/hnsw and /lab/ivf.
 // Small files are static assets. The two ~32 MB indexes exceed the 25 MiB asset limit,
-// so they live in R2 (bucket lab-viz, key = path without the leading slash) and are
+// so they live in R2 (as int8 .q8 packs, rebuilt in the browser by q8unpack.js) (bucket lab-viz, key = path without the leading slash) and are
 // served here with CORS, because the page (proxied at kshivendu.dev/lab/*) fetches
 // them straight from this Worker instead of through Vercel.
-const BIG = /^\/lab\/(hnsw|ivf)\/[\w.-]+\.(bin|faiss)$/;
+const BIG = /^\/lab\/(hnsw|ivf)\/[\w.-]+\.(bin|faiss|q8)$/;
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS', 'Access-Control-Allow-Headers': '*' };
 
 export default {
