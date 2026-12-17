@@ -21,8 +21,10 @@ chk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(chk)
 cc = chk.cc
 
-SURF = {"space": "#ffffff", "ocean": "#bdd5ee", "land": "#f7f3ea"}
-CHECK = "#14213d"   # distance checks: dark navy glow on a light map
+SURF = {"space": "#f3f6fa", "ocean": "#a9c9ea", "land": "#f7f3ea"}
+# with this sea, L1, result and visited sit at 2.65-2.94:1 on water. They are cities, and cities
+# sit on land (>= 3:1 there), so only path lines over open water fall short.
+CHECK = "#ffc21a"   # distance checks: a highlighter-yellow glow; its core carries a #8a6400 outline
 PAIRS = [("L0", "L1"), ("L1", "L2"), ("L2", "L3"), ("L0", "L3"), ("L1", "L3"), ("L0", "L2"),
          ("L0", "result"), ("result", "L3"), ("result", "L2"), ("result", "L1"),
          ("visited", "L0"), ("visited", "L1"), ("visited", "L2"), ("visited", "L3"), ("visited", "result")]

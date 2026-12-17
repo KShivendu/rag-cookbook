@@ -35,13 +35,14 @@
     /* light theme: page colours. The map's own colours live in THEMES in the script. */
     :root[data-theme="light"] {
       color-scheme: light;
-      --bg: #f5f7fb; --bar: #ffffff; --card: rgba(255, 255, 255, 0.95); --line: #dbe2ec; --line2: #c5d0de;
+      --bg: #eef1f6; --bar: #f8f9fc; --card: rgba(255, 255, 255, 0.95); --line: #dbe2ec; --line2: #c5d0de;
       --text: #142033; --muted: #4f607a; --dim: #6b7a91; --accent: #2457e6; --accent2: #0a7891; --hot: #ce483c;
       --field: #ffffff; --btn: #eef2f8; --btn-line: #c5d0de; --btn-text: #1b2a44; --btn-hover: #e2e8f2;
       --hover: #e8edf5; --link: #2f4f86; --link-hover: #8fa3c4; --tog: #2a3a55; --seg-on: #dbe5f7; --seg-on-text: #13306b;
       --strong: #0b1526; --narr: #22324d; --km: #1d5fb4; --dialog: #ffffff; --help-text: #2e3e59; --sheet-text: #22324d;
-      --backdrop: rgba(20, 30, 50, .35); --error: #c0392b; --space: #ffffff; --lbl: #7a2415; --lbl-shadow: #fff;
-      --query: #14213d; --check: #14213d; --dash: #5d6f8c; --ring: rgba(20,33,61,.3); --shadow: rgba(20,30,50,.18);
+      --backdrop: rgba(20, 30, 50, .35); --error: #c0392b;
+      --space: radial-gradient(ellipse at 50% 45%, #f6f8fb 0%, #eef2f7 60%, #e6ebf2 100%);   /* soft sky, 13 to 16 dE from the sea */ --lbl: #7a2415; --lbl-shadow: #fff;
+      --query: #ffffff; --check: #ffc21a; --dash: #5d6f8c; --ring: rgba(20,33,61,.3); --shadow: rgba(20,30,50,.18);
       --loc-bg: #ffffff; --loc-line: #7d93b8; --loc-text: #1b2a44; --loc-hover-bg: #eef2f8; --loc-hover-line: #4f6fa8; --loc-on: #1a66e0;
     }
     * { box-sizing: border-box; }
@@ -172,7 +173,10 @@
     #legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; color: var(--muted); font-size: 12px; }
     #legend .k { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
     #legend .k.ring { background: var(--query); box-shadow: 0 0 0 2px var(--ring); width: 9px; height: 9px; }
-    #legend .k.glow { background: var(--check); box-shadow: 0 0 6px 2px var(--ring); width: 7px; height: 7px; }
+    /* light theme: the query is a white pin with a dark outline, not a dark blob */
+    :root[data-theme="light"] .city-marker.target .dot { border: 2.5px solid #14213d; box-shadow: 0 1px 4px rgba(20, 30, 50, .4); }
+    :root[data-theme="light"] #legend .k.ring { box-shadow: 0 0 0 2px #14213d; }
+    #legend .k.glow { background: var(--check); box-shadow: 0 0 6px 2px color-mix(in srgb, var(--check) 55%, transparent); width: 7px; height: 7px; }
     #legend .dash { display: inline-block; width: 16px; margin-right: 6px; vertical-align: 3px; border-top: 2px dashed var(--dash); }
 
     /* markers + popups */
@@ -465,10 +469,10 @@
     // layer colours >= 15 dE apart (>= 8 under deutan/protan) and >= 3:1 on both land and sea
     const THEMES = {
       dark: { ocean: '#0a1f44', land: '#303f55', border: '#55709f', city: '#6b88bb', cityOp: 0.5,
-        visited: '#7f8ba6', check: '#ffffff', stroke: '#05070f', result: '#FF5A36', query: '#FFFFFF',
+        visited: '#7f8ba6', check: '#ffffff', checkLine: '#ffffff', checkRing: '#ffffff', checkRingW: 0, stroke: '#05070f', result: '#FF5A36', query: '#FFFFFF',
         levels: ['#F5C542', '#4CC9F0', '#A77BFF', '#FF6FB5', '#3DDC97', '#4895EF'] },
-      light: { ocean: '#bdd5ee', land: '#f7f3ea', border: '#a9b6c6', city: '#8fa1bd', cityOp: 0.55,
-        visited: '#6b7880', check: '#14213d', stroke: '#ffffff', result: '#ce483c', query: '#14213d',
+      light: { ocean: '#a9c9ea', land: '#f7f3ea', border: '#a9b6c6', city: '#8fa1bd', cityOp: 0.55,
+        visited: '#6b7880', check: '#ffc21a', checkLine: '#c99400', checkRing: '#8a6400', checkRingW: 1, stroke: '#ffffff', result: '#ce483c', query: '#14213d',
         levels: ['#7b4200', '#0574b4', '#6b33ca', '#800369', '#1f7a4f', '#2f62c4'] },
     }
     const theme = () => THEMES[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark']
@@ -1415,8 +1419,8 @@
       set('bg', 'background-color', t.ocean); set('country-fill', 'fill-color', t.land); set('country-line', 'line-color', t.border)
       set('all-cities', 'circle-color', t.city); set('all-cities', 'circle-opacity', t.cityOp)
       set('hub-links', 'line-color', levelExpr()); set('hubs', 'circle-color', levelExpr()); set('hubs', 'circle-stroke-color', t.stroke)
-      set('visited', 'circle-color', t.visited); set('compare-edge', 'line-color', t.check)
-      set('compare-glow', 'circle-color', t.check); set('compare-core', 'circle-color', t.check); set('head', 'circle-stroke-color', t.stroke)
+      set('visited', 'circle-color', t.visited); set('compare-edge', 'line-color', t.checkLine)
+      set('compare-glow', 'circle-color', t.check); set('compare-core', 'circle-color', t.check); set('compare-core', 'circle-stroke-color', t.checkRing); set('compare-core', 'circle-stroke-width', t.checkRingW); set('head', 'circle-stroke-color', t.stroke)
       if (trace) { lastPanelIdx = -2; renderFrame() }   // path colours and the layer table
     }
     const syncThemeBtn = () => {
@@ -1531,13 +1535,14 @@
       // current node to the neighbor being checked.
       map.addSource('compare-edge', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'compare-edge', type: 'line', source: 'compare-edge',
-        paint: { 'line-color': theme().check, 'line-width': 1, 'line-opacity': 0.5 } })
+        paint: { 'line-color': theme().checkLine, 'line-width': 1, 'line-opacity': 0.5 } })
       map.addSource('compare-glow', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'compare-glow', type: 'circle', source: 'compare-glow',
         paint: { 'circle-radius': ['+', 4, ['*', 11, ['get', 'g']]], 'circle-color': theme().check,
           'circle-opacity': ['*', 0.5, ['get', 'g']], 'circle-blur': 1 } })
       map.addLayer({ id: 'compare-core', type: 'circle', source: 'compare-glow',
         paint: { 'circle-radius': ['+', 1.8, ['*', 2.6, ['get', 'g']]], 'circle-color': theme().check,
+          'circle-stroke-color': theme().checkRing, 'circle-stroke-width': theme().checkRingW,
           'circle-opacity': ['+', 0.4, ['*', 0.6, ['get', 'g']]] } })
       map.addSource('arcs', { type: 'geojson', data: fc([]) })
       // dashed + thin: this is the reconstructed "best-so-far" trace (when best improved),
