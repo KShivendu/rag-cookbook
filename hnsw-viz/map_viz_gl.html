@@ -2,171 +2,431 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>HNSW traversal on the globe — geonames cities (maplibre)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <script>
+    // theme before first paint: this page's own choice, else the blog's (next-themes key
+    // "theme" on the same site), else the system setting
+    try {
+      const t = localStorage.getItem('hnsw-theme') || localStorage.getItem('theme')
+      document.documentElement.dataset.theme = t === 'light' || t === 'dark' ? t
+        : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+    } catch (e) { document.documentElement.dataset.theme = 'dark' }
+  </script>
+  <title>HNSW search on a globe</title>
+  <meta name="description" content="Watch an HNSW vector search hop across 10,000 world cities, layer by layer, from a few hub cities down to every city." />
+  <meta property="og:title" content="HNSW search on a globe" />
+  <meta property="og:description" content="Watch an HNSW vector search hop across 10,000 world cities, layer by layer." />
+  <meta name="theme-color" content="#05070f" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2305070f'/%3E%3Cpath d='M7 23 15 9l10 6' stroke='%234CC9F0' stroke-width='2.2' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='7' cy='23' r='3' fill='%23FF6FB5'/%3E%3Ccircle cx='15' cy='9' r='3' fill='%23A77BFF'/%3E%3Ccircle cx='25' cy='15' r='3' fill='%23F5C542'/%3E%3C/svg%3E" />
   <link href="./vendor/maplibre-gl.css" rel="stylesheet" />
   <style>
-    :root { color-scheme: dark; }
+    :root {
+      color-scheme: dark;
+      --bg: #05070f; --bar: #070b18; --card: rgba(9, 15, 31, 0.92); --line: #1a2848; --line2: #26385f;
+      --text: #e7f0ff; --muted: #8ea2c4; --dim: #62779c; --accent: #2d65ff; --accent2: #56cfe1;
+      --hot: #FF5A36; --panel-w: 304px; --sheet-h: 0px; --player-h: 46px;
+      --field: #0c1326; --btn: #11203b; --btn-line: #2a3f6b; --btn-text: #dce9ff; --btn-hover: #172a4d;
+      --hover: #14223f; --link: #a9c4ee; --link-hover: #3f5d96; --tog: #c4d5f2; --seg-on: #1a3366; --seg-on-text: #fff;
+      --strong: #fff; --narr: #dbe7fb; --km: #9fc7ff; --dialog: #0a1124; --help-text: #c9d7ef; --sheet-text: #c9d9f5;
+      --backdrop: rgba(2, 4, 10, .65); --error: #ff9a8a; --space: #000; --lbl: #ffd9c9; --lbl-shadow: #000;
+      --query: #fff; --check: #fff; --dash: #9fb2d0; --ring: rgba(255,255,255,.3); --shadow: rgba(0,0,0,.55);
+      --loc-bg: #2a3d66; --loc-line: #6a8ccc; --loc-text: #fff; --loc-hover-bg: #34497a; --loc-hover-line: #8fb0ea; --loc-on: #5b9bff;
+    }
+    /* light theme: page colours. The map's own colours live in THEMES in the script. */
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f5f7fb; --bar: #ffffff; --card: rgba(255, 255, 255, 0.95); --line: #dbe2ec; --line2: #c5d0de;
+      --text: #142033; --muted: #4f607a; --dim: #6b7a91; --accent: #2457e6; --accent2: #0a7891; --hot: #ce483c;
+      --field: #ffffff; --btn: #eef2f8; --btn-line: #c5d0de; --btn-text: #1b2a44; --btn-hover: #e2e8f2;
+      --hover: #e8edf5; --link: #2f4f86; --link-hover: #8fa3c4; --tog: #2a3a55; --seg-on: #dbe5f7; --seg-on-text: #13306b;
+      --strong: #0b1526; --narr: #22324d; --km: #1d5fb4; --dialog: #ffffff; --help-text: #2e3e59; --sheet-text: #22324d;
+      --backdrop: rgba(20, 30, 50, .35); --error: #c0392b; --space: #ffffff; --lbl: #7a2415; --lbl-shadow: #fff;
+      --query: #14213d; --check: #14213d; --dash: #5d6f8c; --ring: rgba(20,33,61,.3); --shadow: rgba(20,30,50,.18);
+      --loc-bg: #ffffff; --loc-line: #7d93b8; --loc-text: #1b2a44; --loc-hover-bg: #eef2f8; --loc-hover-line: #4f6fa8; --loc-on: #1a66e0;
+    }
     * { box-sizing: border-box; }
-    html, body { margin: 0; height: 100%; background: #05070f; color: #d7e5ff;
-      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
-    #app { display: flex; flex-direction: column; height: 100vh; }
-    #controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-      padding: 10px 14px; border-bottom: 1px solid #16213f; background: #070b18; z-index: 5; }
-    #controls label { font-size: 13px; color: #9fb2d0; display: inline-flex; align-items: center; gap: 6px; }
-    #controls input[type=text] { background: #0c1326; border: 1px solid #23335c; color: #e7f0ff;
-      padding: 6px 8px; border-radius: 6px; min-width: 240px; }
-    #controls button { background: #14315f; border: 1px solid #2d65ff; color: #dce9ff;
-      padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; }
-    #controls button:hover { background: #1b3f7a; }
-    #controls button.secondary { background: #11203b; border-color: #2a3f6b; }
-    #status { font-size: 12px; color: #8aa0c6; margin-left: 4px; }
-    #status.error { color: #ff8a8a; }
-    #stage { position: relative; flex: 1; }
-    #map { position: absolute; inset: 0; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+      font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--accent2); outline-offset: 1px; }
+    #app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+
+    /* ---- header ---------------------------------------------------------- */
+    #topbar { display: flex; align-items: center; gap: 16px; padding: 10px 16px 8px; background: var(--bar); }
+    #topbar .brand { flex: 1; min-width: 0; }
+    #topbar h1 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: .1px; }
+    #topbar .sub { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+    #navlinks { display: flex; gap: 8px; align-items: center; flex: none; }
+    a.navlink, .ghost { font-size: 12px; color: var(--link); text-decoration: none; background: none;
+      border: 1px solid var(--line2); padding: 5px 10px; border-radius: 6px; white-space: nowrap; }
+    #theme-btn { width: 30px; padding: 4px 0; display: inline-grid; place-items: center; }
+    #theme-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+    #theme-btn .moon { fill: currentColor; stroke: none; }
+    :root[data-theme="light"] #theme-btn .sun, :root:not([data-theme="light"]) #theme-btn .moon { display: none; }
+    a.navlink:hover, .ghost:hover { border-color: var(--link-hover); color: var(--text); }
+
+    /* ---- controls -------------------------------------------------------- */
+    #controls { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+      padding: 8px 16px 10px; border-bottom: 1px solid var(--line); background: var(--bar); z-index: 5; }
+    .group { display: flex; align-items: center; gap: 6px; }
+    .group.query { flex: 0 1 560px; min-width: 0; }
+    #query-input { flex: 1; min-width: 0; background: var(--field); border: 1px solid var(--line2); color: var(--text);
+      padding: 6px 10px; border-radius: 6px; }
+    #query-input::placeholder { color: var(--dim); }
+    .btn { background: var(--btn); border: 1px solid var(--btn-line); color: var(--btn-text); padding: 6px 11px;
+      border-radius: 6px; font-size: 12.5px; white-space: nowrap; }
+    .btn:hover { background: var(--btn-hover); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .btn.primary:hover { background: #3d73ff; }
+    .sel { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+    .sel select { background: var(--field); border: 1px solid var(--line2); color: var(--text); padding: 5px 6px; border-radius: 6px; }
+    .narrow, .t-short { display: none; }
+    .dev-only { display: none !important; }
+    body.dev .dev-only { display: flex !important; }
+    .dev-only input { background: var(--field); border: 1px solid var(--line2); padding: 5px 8px; border-radius: 6px; min-width: 170px; }
+    #status { font-size: 12px; color: var(--muted); }
+    #status.error { color: var(--error); }
+
+    /* ---- stage ----------------------------------------------------------- */
+    #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+    #map { position: absolute; inset: 0; background: var(--space); }   /* space around the globe */
     .maplibregl-ctrl-attrib, .maplibregl-ctrl-logo { display: none !important; }
+    .float { position: absolute; z-index: 4; background: var(--card); border: 1px solid var(--line);
+      border-radius: 10px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+
+    /* map view options (top-left) */
+    #mapbar { top: 12px; left: 12px; display: flex; gap: 4px; padding: 4px; align-items: center; }
+    #mapbar .btn { padding: 4px 9px; font-size: 12px; background: transparent; border-color: transparent; }
+    #mapbar .btn:hover { background: var(--hover); }
+    .tog { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; font-size: 12px;
+      color: var(--tog); border-radius: 6px; cursor: pointer; user-select: none; white-space: nowrap; }
+    .tog:hover { background: var(--hover); }
+    .tog input { margin: 0; accent-color: var(--accent2); }
+
+    /* player (bottom) */
+    #player { left: 12px; right: calc(var(--panel-w) + 24px); bottom: 12px; display: flex; align-items: center;
+      gap: 10px; padding: 7px 10px; max-width: 760px; }
+    #play-btn { width: 34px; height: 30px; border-radius: 7px; border: 1px solid var(--accent); background: var(--accent);
+      color: #fff; display: grid; place-items: center; padding: 0; flex: none; }
+    #play-btn svg { width: 14px; height: 14px; fill: currentColor; }
+    #scrub { flex: 1; min-width: 60px; accent-color: var(--accent2); }
+    #step-count { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; min-width: 64px; text-align: right; white-space: nowrap; }
+    .seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 7px; overflow: hidden; flex: none; }
+    .seg button { background: none; border: 0; padding: 4px 8px; font-size: 11.5px; color: var(--muted); }
+    .seg button + button { border-left: 1px solid var(--line2); }
+    .seg button.on { background: var(--seg-on); color: var(--seg-on-text); }
+
+    /* "my location" button, bottom-right of the map like Google Maps */
+    #locate-btn { position: absolute; z-index: 4; right: calc(var(--panel-w) + 24px); bottom: calc(var(--player-h) + 22px);
+      width: 48px; height: 48px; padding: 0; border-radius: 12px; display: grid; place-items: center;
+      background: var(--loc-bg); border: 1.5px solid var(--loc-line); color: var(--loc-text); box-shadow: 0 4px 14px var(--shadow);
+      transition: color .2s, background .2s, border-color .2s; }
+    #locate-btn:hover { background: var(--loc-hover-bg); border-color: var(--loc-hover-line); }
+    #locate-btn:active { transform: scale(.96); }
+    #locate-btn svg { width: 26px; height: 26px; fill: currentColor; }
+    #locate-btn .me { display: none; }
+    #locate-btn.on { color: var(--loc-on); border-color: var(--loc-on); }
+    #locate-btn.on .me { display: inline; }
+    #locate-btn.busy svg { animation: blink 1s ease-in-out infinite; }
+    #locate-btn.err { color: var(--error); }
+    @keyframes blink { 50% { opacity: .3; } }
+    .me-dot { width: 14px; height: 14px; border-radius: 50%; background: #4c8dff; border: 2px solid #fff;
+      box-shadow: 0 0 6px rgba(0,0,0,.6); position: relative; pointer-events: none; }
+    .me-dot::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; background: rgba(76,141,255,.35);
+      animation: me-pulse 2s ease-out infinite; }
+    @keyframes me-pulse { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+
+    /* side panel */
+    #panel { top: 12px; right: 12px; width: var(--panel-w); max-height: calc(100% - 24px); overflow: auto;
+      padding: 12px 14px 14px; scrollbar-width: thin; scrollbar-color: var(--btn-line) transparent; }
+    #panel-toggle { display: none; }
+    .sec + .sec { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+    .sec-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+      font-size: 11px; font-weight: 650; letter-spacing: .6px; text-transform: uppercase; color: var(--dim); margin-bottom: 8px; }
+    .sec-h .muted { text-transform: none; letter-spacing: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .muted { color: var(--muted); }
+    #layers { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: auto 1fr auto auto; column-gap: 10px; row-gap: 2px; }
+    #layers li { display: contents; }
+    #layers li > span { padding: 3px 0; transition: color .2s, opacity .2s; }
+    #layers .hd > span { font-size: 10.5px; color: var(--dim); padding-bottom: 4px; }
+    #layers .sw { width: 9px; height: 9px; border-radius: 50%; align-self: center; padding: 0 !important; }
+    #layers .hd .sw { background: none; }
+    #layers .num { text-align: right; font-variant-numeric: tabular-nums; }
+    #layers li.todo > span { opacity: .45; }
+    #layers li.active > span:not(.sw) { color: var(--strong); font-weight: 600; }
+    #layers li.active .sw { box-shadow: 0 0 0 3px var(--ring); }
+    #narration { margin: 10px 0 0; min-height: 2.9em; font-size: 13px; color: var(--narr); }
+    #narration b { color: var(--strong); font-weight: 650; }
+    #narration-sub { margin: 2px 0 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.45em; }
+    #topk { list-style: none; margin: 0; padding: 0; }
+    #topk li { display: grid; grid-template-columns: 18px 1fr auto; gap: 8px; align-items: baseline; padding: 3px 0; }
+    #topk .rk { color: var(--hot); font-variant-numeric: tabular-nums; font-size: 11.5px; text-align: right; }
+    #topk .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #topk .rg { color: var(--dim); font-size: 11.5px; margin-left: 4px; }
+    #topk li.wait { display: block; color: var(--muted); font-style: italic; padding: 4px 0; }
+    #topk li.new { animation: topk-in .7s ease-out; }
+    @keyframes topk-in { from { background: color-mix(in srgb, var(--hot) 28%, transparent); } to { background: transparent; } }
+    #topk .km { color: var(--km); font-variant-numeric: tabular-nums; font-size: 12px; }
+    #recall { margin: 8px 0 0; font-size: 12px; }
+    #legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; color: var(--muted); font-size: 12px; }
+    #legend .k { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+    #legend .k.ring { background: var(--query); box-shadow: 0 0 0 2px var(--ring); width: 9px; height: 9px; }
+    #legend .k.glow { background: var(--check); box-shadow: 0 0 6px 2px var(--ring); width: 7px; height: 7px; }
+    #legend .dash { display: inline-block; width: 16px; margin-right: 6px; vertical-align: 3px; border-top: 2px dashed var(--dash); }
+
+    /* markers + popups */
     .city-marker { display: flex; align-items: center; gap: 4px; pointer-events: none; white-space: nowrap; }
-    .city-marker .dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid #05070f; }
-    .city-marker .lbl { font-size: 10px; color: #ffd9c9; text-shadow: 0 0 3px #000, 0 0 3px #000; }
-    .city-marker.target .lbl { color: #fff; font-size: 11px; }
-    #panel { position: absolute; top: 12px; right: 12px; width: 280px; max-height: calc(100% - 24px);
-      overflow: auto; background: rgba(8, 14, 30, 0.92); border: 1px solid #1c2c50;
-      border-radius: 8px; padding: 12px 14px; font-size: 12px; backdrop-filter: blur(4px); z-index: 4; }
-    #panel h3 { margin: 0 0 6px; font-size: 14px; color: #e7f0ff; }
-    #panel .ctx { color: #8aa0c6; margin-bottom: 8px; line-height: 1.4; }
-    #panel table { width: 100%; border-collapse: collapse; }
-    #panel th, #panel td { text-align: left; padding: 2px 4px; font-weight: 400; }
-    #panel th { color: #6f86ad; border-bottom: 1px solid #1c2c50; }
-    #panel td.dist, #panel td.geo { text-align: right; font-variant-numeric: tabular-nums; color: #9fc7ff; }
-    #legend { margin-top: 10px; color: #8aa0c6; line-height: 1.7; }
-    #legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
-    #timeline { display: flex; align-items: center; gap: 10px; }
-    #scrub { width: 200px; }
-    #step-readout { font-size: 12px; color: #cfe0ff; }
-    #step-readout .why { color: #8aa0c6; }
-    .maplibregl-popup.hov-popup .maplibregl-popup-content { background: #0c1326; color: #e7f0ff;
-      border: 1px solid #2d65ff; border-radius: 6px; font-size: 12px; padding: 6px 9px; line-height: 1.5;
+    .city-marker .dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--bg); }
+    .city-marker .lbl { font-size: 10.5px; color: var(--lbl); text-shadow: 0 0 3px var(--lbl-shadow), 0 0 3px var(--lbl-shadow), 0 0 6px var(--lbl-shadow); }
+    .city-marker.target .dot { width: 11px; height: 11px; box-shadow: 0 0 0 3px var(--ring); }
+    .city-marker.target .lbl { color: var(--strong); font-size: 11.5px; font-weight: 600; }
+    .maplibregl-popup.hov-popup .maplibregl-popup-content { background: var(--field); color: var(--text);
+      border: 1px solid var(--line2); border-radius: 6px; font-size: 12px; padding: 6px 9px; line-height: 1.5;
       box-shadow: 0 2px 10px rgba(0,0,0,.5); }
     .maplibregl-popup.hov-popup .maplibregl-popup-tip { display: none; }
-    .maplibregl-popup.hov-popup .lvl { color: #9fc7ff; font-weight: 700; }
-    /* index download progress bar */
-    #dl-bar { position: absolute; top: 0; left: 0; right: 0; height: 22px; display: none;
-      background: rgba(7, 11, 24, 0.92); border-bottom: 1px solid #1c2c50; z-index: 6; }
-    #dl-fill { position: absolute; inset: 0 auto 0 0; width: 0;
-      background: linear-gradient(90deg, #2d65ff, #56cfe1); transition: width .12s linear; }
-    #dl-text { position: relative; display: block; text-align: center; line-height: 22px;
-      font-size: 11px; color: #dce9ff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
-    /* collapsible panel (mobile): toggle hidden on desktop */
-    #panel-toggle { display: none; width: 100%; background: none; border: 0; cursor: pointer;
-      color: #9fc7ff; font-size: 12px; font-weight: 600; padding: 2px 0 8px; text-align: center; }
-    #controls a.navlink { font-size: 12px; color: #7fa8e0; text-decoration: none;
-      border: 1px solid #2a3f6b; padding: 6px 10px; border-radius: 6px; }
+    .maplibregl-popup.hov-popup .lvl { font-weight: 700; }
 
-    /* Mobile / small screens (LinkedIn is mostly viewed on phones): keep the
-       globe the hero, shrink the chrome, make the panel a compact bottom sheet. */
+    /* index download bar + first-load overlay */
+    #dl-bar { position: absolute; top: 0; left: 0; right: 0; height: 3px; display: none; z-index: 6; background: rgba(45,101,255,.15); }
+    #dl-fill { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .12s linear; }
+    #loading { position: absolute; inset: 0; display: grid; place-items: center; z-index: 5; pointer-events: none;
+      color: var(--muted); font-size: 13px; transition: opacity .4s; }
+    #loading.gone { opacity: 0; }
+    #loading .spin { width: 22px; height: 22px; margin: 0 auto 10px; border-radius: 50%;
+      border: 2px solid var(--line2); border-top-color: var(--accent2); animation: spin .9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* help dialog */
+    #help { max-width: 520px; width: calc(100% - 32px); background: var(--dialog); color: var(--text); border: 1px solid var(--line2);
+      border-radius: 12px; padding: 20px 22px 18px; line-height: 1.55; }
+    #help::backdrop { background: var(--backdrop); }
+    #help h2 { margin: 0 0 10px; font-size: 16px; }
+    #help p { margin: 0 0 10px; color: var(--help-text); font-size: 13.5px; }
+    #help b { color: var(--strong); }
+    #help .row { display: flex; justify-content: flex-end; margin-top: 6px; }
+    #help .x { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px;
+      background: none; border: 0; color: var(--muted); font-size: 22px; line-height: 1; }
+    #help .x:hover { color: var(--strong); background: var(--hover); }
+    @media (hover: none) { .kbd-only { display: none; } }
     @media (max-width: 760px) {
-      #controls { gap: 6px 8px; padding: 8px 10px; }
-      #controls label { font-size: 12px; }
-      #controls button { padding: 6px 9px; font-size: 12px; }
-      #controls input[type=text] { min-width: 0; flex: 1 1 140px; }
-      #controls select { padding: 6px 6px; }
-      #scrub { width: 100%; flex: 1 1 120px; }
-      #timeline { flex: 1 1 100%; }
-      #panel {
-        top: auto; bottom: 8px; left: 8px; right: 8px; width: auto;
-        max-height: 42vh; padding: 8px 12px 10px; font-size: 11px;
-      }
-      #panel h3 { font-size: 13px; }
-      #panel-toggle { display: block; }
-      /* collapsed: show only the toggle (a slim tap-to-expand bar) */
-      #panel.collapsed { max-height: none; padding: 0; }
-      #panel.collapsed > *:not(#panel-toggle) { display: none; }
-      #panel.collapsed #panel-toggle { padding: 9px 0; }
-      .city-marker .lbl { font-size: 9px; }
-      .maplibregl-ctrl-bottom-right { display: none; } /* free up space; pinch-zoom works */
+      #help { padding: 16px 16px 14px; max-height: calc(100% - 32px); }
+      #help p { font-size: 13px; }
     }
-    /* Very narrow: let controls scroll horizontally rather than stack tall. */
-    @media (max-width: 480px) {
-      #controls { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-      #controls > * { flex: 0 0 auto; }
-      #controls input[type=text] { flex: 0 0 150px; }
+
+    /* ---- phones ---------------------------------------------------------- */
+    @media (max-width: 760px) {
+      #topbar { padding: 8px 12px 6px; gap: 8px; }
+      #topbar h1 { font-size: 15px; }
+      #topbar .sub { display: none; }
+      .wide { display: none; }
+      .narrow { display: inline; }
+      #help-btn, #theme-btn { width: 28px; padding: 5px 0; text-align: center; }
+      #navlinks { gap: 6px; }
+      a.navlink { padding: 5px 8px; }
+      #controls { padding: 6px 12px 8px; gap: 6px; }
+      .group.query { flex: 1 1 100%; }
+      .group.opts { flex: 1 1 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+      .sel { min-width: 0; }
+      .sel .lab { display: none; }
+      .sel select { width: 100%; min-width: 0; font-size: 12px; padding: 6px 4px; }
+      .btn { padding: 6px 9px; }
+      #status:empty { display: none; }
+      #status { flex: 1 1 100%; }
+      #mapbar { top: 8px; left: 8px; }
+      #mapbar .reset { display: none; }
+      #panel { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 46%;
+        padding: 0 12px 10px; font-size: 12.5px; }
+      #panel-toggle { display: flex; position: sticky; top: 0; z-index: 1; width: 100%; align-items: center; gap: 8px;
+        background: var(--dialog); border: 0; padding: 9px 0 8px; text-align: left; color: var(--sheet-text); font-size: 12.5px; }
+      #panel-toggle .chev { margin-left: auto; color: var(--dim); flex: none; padding-left: 6px; }
+      #sheet-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sheet-open { display: none; font-weight: 600; color: var(--muted); }
+      #panel:not(.collapsed) #sheet-summary { display: none; }
+      #panel:not(.collapsed) .sheet-open { display: inline; }
+      #panel.collapsed { max-height: none; overflow: hidden; }
+      #panel.collapsed .panel-body { display: none; }
+      #player { left: 8px; right: 8px; bottom: calc(var(--sheet-h) + 16px); padding: 6px 8px; gap: 8px; }
+      #locate-btn { right: 8px; bottom: calc(var(--sheet-h) + var(--player-h) + 26px); }
+      #step-count { min-width: 0; }
+      .city-marker .lbl { font-size: 9.5px; }
+    }
+    @media (max-width: 400px) {
+      #topbar h1 { font-size: 15px; }
+      .t-long { display: none; }
+      .t-short { display: inline; }
+      a.navlink { padding: 6px 7px; font-size: 11.5px; }
+      .seg button { padding: 0 7px; }
+    }
+    /* phones held sideways: little height, so one compact header row and a narrower panel */
+    @media (max-height: 500px) and (min-width: 761px) {
+      :root { --panel-w: 260px; }
+      #topbar { padding: 6px max(12px, env(safe-area-inset-left)) 2px; }
+      #topbar h1 { font-size: 14px; }
+      #topbar .sub { display: none; }
+      #controls { flex-wrap: nowrap; padding: 4px max(12px, env(safe-area-inset-left)) 6px; gap: 8px; }
+      .group.query { flex: 1 1 200px; }
+      .group.opts { flex: none; }
+      .sel .lab { display: none; }
+      #status { position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%); z-index: 6;
+        background: var(--card); padding: 3px 10px; border-radius: 6px; white-space: nowrap; }
+      #status:empty { display: none; }
+      #panel { top: 8px; right: max(8px, env(safe-area-inset-right)); max-height: calc(100% - 16px); padding: 8px 12px 10px; font-size: 12px; }
+      #legend { display: none; }
+      .sec + .sec { margin-top: 10px; padding-top: 8px; }
+      #narration { min-height: 0; font-size: 12px; }
+      #topk li { padding: 1px 0; }
+      #mapbar { top: 8px; left: max(8px, env(safe-area-inset-left)); }
+      #player { bottom: calc(8px + env(safe-area-inset-bottom)); left: max(8px, env(safe-area-inset-left)); right: calc(var(--panel-w) + 20px); padding: 5px 8px; }
+      #locate-btn { right: calc(var(--panel-w) + 20px); bottom: calc(var(--player-h) + 16px + env(safe-area-inset-bottom)); }
+    }
+    /* phones: finger-sized targets, 16px text fields (iOS zooms the page on smaller ones),
+       and room for the notch / home bar */
+    @media (max-width: 760px) {
+      #topbar { padding-top: max(8px, env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+      #topbar h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #controls { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+      #query-input { font-size: 16px; padding: 7px 10px; }
+      .sel select { font-size: 14px; height: 36px; }
+      .btn { min-height: 36px; }
+      #help-btn, #theme-btn, a.navlink { min-height: 32px; display: inline-flex; align-items: center; justify-content: center; }
+      #mapbar .btn, #mapbar .tog { min-height: 34px; }
+      #play-btn { width: 40px; height: 36px; }
+      .seg button { min-height: 34px; }
+      #scrub { height: 28px; }
+      #panel-toggle { min-height: 40px; }
+      #panel { bottom: calc(8px + env(safe-area-inset-bottom)); }
+      #player { bottom: calc(var(--sheet-h) + 16px + env(safe-area-inset-bottom)); }
+      #locate-btn { width: 50px; height: 50px; bottom: calc(var(--sheet-h) + var(--player-h) + 26px + env(safe-area-inset-bottom)); }
     }
   </style>
 </head>
 <body>
   <div id="app">
+    <header id="topbar">
+      <div class="brand">
+        <h1><span class="t-long">HNSW search on a globe</span><span class="t-short">HNSW on a globe</span></h1>
+        <p class="sub">Watch one vector search hop from a few hub cities on the top layer down to every city on layer 0.</p>
+      </div>
+      <nav id="navlinks">
+        <button id="theme-btn" class="ghost" type="button" aria-label="Switch to light theme" title="Switch to light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="moon" d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/><g class="sun"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></g></svg></button>
+        <button id="help-btn" class="ghost" type="button" aria-label="How to read this"><span class="wide">How to read this</span><span class="narrow">?</span></button>
+        <a class="navlink" href="./map_viz_ivf.html">IVF →</a>
+        <a class="navlink" href="./semantic_map_v2.html">Semantic atlas →</a>
+      </nav>
+    </header>
     <div id="controls">
-      <a class="navlink" href="./map_viz_ivf.html">IVF →</a>
-      <a class="navlink" href="./semantic_map_v2.html">Semantic atlas →</a>
-      <label>Dataset:
-        <select id="dataset-select" style="background:#0c1326;border:1px solid #23335c;color:#e7f0ff;padding:6px 8px;border-radius:6px;">
-          <option value="popular30000" selected>Popular 30k (by population)</option>
+      <div class="group query">
+        <input id="query-input" type="text" list="query-list" autocomplete="off" spellcheck="false"
+          aria-label="Query" placeholder="city name, or lat, lon" />
+        <datalist id="query-list"></datalist>
+        <button id="run-btn" class="btn primary">Search</button>
+      </div>
+      <div class="group opts">
+        <button id="random-btn" class="btn">Random<span class="wide"> city</span></button>
+        <label class="sel"><span class="lab">Dataset</span>
+          <select id="dataset-select" aria-label="Dataset">
+          <option value="demo10000" selected>World 10k demo (lat/long)</option>
+          <option value="popular30000">Popular 30k (by population)</option>
           <option value="8000">Geonames 8k</option>
           <option value="50000">Geonames 50k</option>
         </select>
-      </label>
-      <label>Source:
-        <select id="source-select" style="background:#0c1326;border:1px solid #23335c;color:#e7f0ff;padding:6px 8px;border-radius:6px;">
-          <option value="embed" selected>Embedding (mxbai)</option>
-          <option value="geo">Geographic (lat/long)</option>
+        </label>
+        <label class="sel"><span class="lab">Vectors</span>
+          <select id="source-select" aria-label="Vectors">
+          <option value="geo" selected>Geographic (lat/long)</option>
+          <option value="embed">Embedding (mxbai)</option>
           <option value="geoclip">GeoCLIP (learned location)</option>
           <option value="random">Random (1024-d noise)</option>
           <option value="learned">Learned (trained geo model)</option>
         </select>
-      </label>
-      <label>Query:
-        <input id="query-input" type="text" list="query-list" placeholder="city, state, country (or free text)" />
-        <datalist id="query-list"></datalist>
-      </label>
-      <button id="run-btn">Run Search</button>
-      <button id="random-btn" class="secondary">Random City</button>
-      <span style="width:1px;height:22px;background:#1c2c50;"></span>
-      <div id="timeline">
-        <button id="play-btn">⏸ Pause</button>
-        <input id="scrub" type="range" min="0" max="1000" value="0" />
-        <label>Speed <input id="speed" type="range" min="0.25" max="4" step="0.25" value="1" style="width:90px;" /></label>
+        </label>
       </div>
-      <button id="proj-btn" class="secondary">🗺 Flat (2D)</button>
-      <button id="reset-view-btn" class="secondary">Reset View</button>
-      <label><input id="all-cities-toggle" type="checkbox" checked /> Dataset backdrop</label>
-      <span style="width:1px;height:22px;background:#1c2c50;"></span>
-      <label>Embed: <input id="embed-url" type="text" style="min-width:170px;" /></label>
-      <button id="embed-connect-btn" class="secondary">Connect</button>
-      <span id="status">loading…</span>
+      <div class="group dev-only">
+        <label class="sel">Embed server <input id="embed-url" type="text" /></label>
+        <button id="embed-connect-btn" class="btn">Connect</button>
+      </div>
+      <span id="status" role="status"></span>
     </div>
     <div id="stage">
       <div id="map"></div>
-      <div id="dl-bar"><div id="dl-fill"></div><span id="dl-text"></span></div>
-      <div id="panel">
-        <button id="panel-toggle" type="button"></button>
-        <h3>Traversal</h3>
-        <div id="step-readout" class="ctx">—</div>
-        <h3 style="margin-top:10px;">Top-K results</h3>
-        <div id="topk-ctx" class="ctx"></div>
-        <table>
-          <thead><tr><th>#</th><th>City</th><th class="dist">Dist</th><th class="geo">Geo km</th></tr></thead>
-          <tbody id="topk-body"></tbody>
-        </table>
-        <div id="legend">
-          <div><span class="sw" style="background:#A7B0C0"></span>visited city</div>
-          <div><span class="sw" style="background:#9D4EDD"></span>L2 hub <span id="l2-count"></span></div>
-          <div><span class="sw" style="background:#52B788"></span>L3 hub <span id="l3-count"></span></div>
-          <div id="legend-levels"></div>
-          <div><span class="sw" style="background:#FFFFFF"></span>query target</div>
-          <div><span class="sw" style="background:#F36E4B"></span>top-K result</div>
+      <div id="dl-bar"><div id="dl-fill"></div></div>
+      <div id="loading"><div><div class="spin"></div><span id="loading-text">Loading cities…</span></div></div>
+
+      <div id="mapbar" class="float">
+        <button id="proj-btn" class="btn" type="button">Flat map</button>
+        <button id="reset-view-btn" class="btn reset" type="button">Reset view</button>
+        <label class="tog" title="Keep the camera on the search as it moves"><input id="follow-path" type="checkbox" checked /> Follow</label>
+        <label class="tog links" title="Draw the graph edges on layer 1 and above"><input id="links-toggle" type="checkbox" /> Layer links</label>
+      </div>
+
+      <button id="locate-btn" type="button" title="Search from my location" aria-label="Search from my location">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.94 11A8.99 8.99 0 0 0 13 3.06V1h-2v2.06A8.99 8.99 0 0 0 3.06 11H1v2h2.06A8.99 8.99 0 0 0 11 20.94V23h2v-2.06A8.99 8.99 0 0 0 20.94 13H23v-2h-2.06zM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14z"/><circle class="me" cx="12" cy="12" r="4"/></svg>
+      </button>
+
+      <div id="player" class="float">
+        <button id="play-btn" type="button" aria-label="Pause"></button>
+        <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Search progress" />
+        <span id="step-count"></span>
+        <div class="seg" id="speed" role="group" aria-label="Speed">
+          <button type="button" data-s="0.5">½×</button><button type="button" data-s="1" class="on">1×</button><button type="button" data-s="2">2×</button><button type="button" data-s="4">4×</button>
         </div>
       </div>
+
+      <aside id="panel" class="float">
+        <button id="panel-toggle" type="button"><span id="sheet-summary"></span><span class="sheet-open">Search details</span><span class="chev"></span></button>
+        <div class="panel-body">
+          <section class="sec">
+            <div class="sec-h"><span>Search path</span></div>
+            <ol id="layers"></ol>
+            <p id="narration"></p>
+            <p id="narration-sub"></p>
+          </section>
+          <section class="sec">
+            <div class="sec-h"><span>Top 10</span><span id="topk-ctx" class="muted"></span></div>
+            <ol id="topk"></ol>
+            <p id="recall" class="muted"></p>
+          </section>
+          <section class="sec">
+            <div id="legend">
+              <span><span class="k ring"></span>query</span>
+              <span><span class="k glow"></span>distance check</span>
+              <span><span class="k" style="background:var(--hot)"></span>top-10 result</span>
+              <span><span class="dash"></span>best so far</span>
+            </div>
+          </section>
+        </div>
+      </aside>
     </div>
   </div>
+
+  <dialog id="help">
+    <button class="x" type="button" id="help-x" aria-label="Close">×</button>
+    <h2>How to read this</h2>
+    <p>Each city is a vector. With <b>Geographic</b> vectors, a city's vector is its position on the globe, so cities near each other on the map are near each other in vector space. With <b>Embedding</b> vectors, it's the mxbai embedding of the city's name, so nearest neighbours can sit on another continent.</p>
+    <p>HNSW stacks graphs in layers. Layer 0 links every city to its nearest neighbours. Each layer above keeps only a few cities<span id="help-layers"></span>.</p>
+    <p>A search enters on the top layer and walks greedily, always moving to the neighbour closest to the query. When no neighbour is closer, it drops a layer and keeps walking on the denser graph. So the hops start long and get shorter.</p>
+    <p>Glowing white dots are distance checks. The dashed line joins each new best match in order. Turn on <b>Layer links</b> to see the real graph edges on layer 1 and up.</p>
+    <p>Click anywhere on the globe to search from that spot, or press the location button to search from where you are.<span class="kbd-only"> Space plays or pauses, and the arrow keys step one check at a time.</span></p>
+    <div class="row"><button class="btn primary" type="button" id="help-close">Got it</button></div>
+  </dialog>
 
   <script src="./vendor/maplibre-gl.js"></script>
   <script src="./vendor/topojson-client.min.js"></script>
   <script type="module">
     const { Feder } = await import(`./vendor/feder-local.js?ts=${Date.now()}`)
 
+    // Production (the blog and the Worker) hides the controls that need a local embed server.
+    // ?dev / ?prod force either mode (for testing).
+    const QS = new URLSearchParams(location.search)
+    const DEV = QS.has('prod') ? false : QS.has('dev') || !/(^|\.)kshivendu\.dev$|\.workers\.dev$/.test(location.hostname)
+    document.body.classList.toggle('dev', DEV)
+
     // Each dataset bundles a names/geo module plus an embedding + geographic
     // index (all row-aligned). Words are imported dynamically on dataset change.
     const DATASETS = {
+      'demo10000': { label: '10k world cities', words: './cities_geonames_10000.js',
+        geo: 'hnsw_index_geo_10000.bin' },
       'popular30000': { label: 'Popular 30k (by population)', words: './cities_popular_30000.js',
         embed: 'hnsw_index_cities_popular_30000.bin', geo: 'hnsw_index_geo_popular_30000.bin',
         geoclip: 'hnsw_index_geoclip_popular_30000.bin', random: 'hnsw_index_random_popular_30000.bin',
@@ -175,30 +435,46 @@
         embed: 'hnsw_index_cities_geonames_50000.bin', geo: 'hnsw_index_geo_50000.bin',
         geoclip: 'hnsw_index_geoclip_50000.bin', random: 'hnsw_index_random_50000.bin',
         learned: 'hnsw_index_learned_50000.bin' },
-      '8000': { label: 'Geonames 8k', words: './words_cities_geonames_8000.js',
+      '8000': { label: '8k world cities', words: './words_cities_geonames_8000.js',
         embed: 'hnsw_index_cities_geonames_8000.bin', geo: 'hnsw_index_geo_8000.bin',
         geoclip: 'hnsw_index_geoclip_8000.bin', random: 'hnsw_index_random_8000.bin',
         learned: 'hnsw_index_learned_8000.bin' },
     }
+    const SOURCE_NAMES = { geo: 'geographic', embed: 'embedding', geoclip: 'GeoCLIP', random: 'random', learned: 'learned' }
     const datasetSelect = document.querySelector('#dataset-select')
     const sourceSelect = document.querySelector('#source-select')
     const sourceKind = () => sourceSelect.value || 'embed'
     const activeDataset = () => DATASETS[datasetSelect.value]
     const activeIndexFile = () => activeDataset()[sourceKind()]
     // Populated on dataset load (mutable so closures read the live arrays).
-    let mediaUrls = [], geoCoords = []
+    let mediaUrls = [], geoCoords = [], cityCount = 0
     const TOP_K = 10
 
     // Embed server defaults to the page host (so free-text works locally AND
     // over tailscale; 127.0.0.1 would point at the viewer's own device).
     document.querySelector('#embed-url').value = `http://${location.hostname || '127.0.0.1'}:8766`
 
-    const statusEl = document.querySelector('#status')
+    const $ = (s) => document.querySelector(s)
+    const statusEl = $('#status')
     const setStatus = (m, e = false) => { statusEl.textContent = m; statusEl.classList.toggle('error', !!e) }
+    const loadingEl = $('#loading'), loadingText = $('#loading-text')
+    const setLoading = (m) => { if (m) { loadingText.textContent = m; loadingEl.classList.remove('gone') } else loadingEl.classList.add('gone') }
 
     // ---- helpers -----------------------------------------------------------
-    const LEVEL_COLORS = ['#FFE066', '#56CFE1', '#9D4EDD', '#52B788', '#F72585', '#4895EF']
-    const levelColor = (l) => LEVEL_COLORS[((l % LEVEL_COLORS.length) + LEVEL_COLORS.length) % LEVEL_COLORS.length]
+    // map colours per theme, measured in check_colors.py (dark) and palette_search.py (light):
+    // layer colours >= 15 dE apart (>= 8 under deutan/protan) and >= 3:1 on both land and sea
+    const THEMES = {
+      dark: { ocean: '#0a1f44', land: '#303f55', border: '#55709f', city: '#6b88bb', cityOp: 0.5,
+        visited: '#7f8ba6', check: '#ffffff', stroke: '#05070f', result: '#FF5A36', query: '#FFFFFF',
+        levels: ['#F5C542', '#4CC9F0', '#A77BFF', '#FF6FB5', '#3DDC97', '#4895EF'] },
+      light: { ocean: '#bdd5ee', land: '#f7f3ea', border: '#a9b6c6', city: '#8fa1bd', cityOp: 0.55,
+        visited: '#6b7880', check: '#14213d', stroke: '#ffffff', result: '#ce483c', query: '#14213d',
+        levels: ['#7b4200', '#0574b4', '#6b33ca', '#800369', '#1f7a4f', '#2f62c4'] },
+    }
+    const theme = () => THEMES[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark']
+    const levelColor = (l) => { const c = theme().levels; return c[((l % c.length) + c.length) % c.length] }
+    // a paint expression colouring features by their 'level' property (1..4, else 5)
+    const levelExpr = () => { const c = theme().levels; return ['match', ['get', 'level'], 1, c[1], 2, c[2], 3, c[3], 4, c[4], c[5]] }
     const lonlat = (id) => { const g = geoCoords[id]; return g ? [g.lon, g.lat] : null }
     const haversineKm = (a, b) => {
       if (!a || !b) return null
@@ -208,6 +484,12 @@
       return 2 * R * Math.asin(Math.sqrt(s))
     }
     const easeInOut = (t) => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
+    const fmtInt = (n) => Math.round(n).toLocaleString('en-US')
+    const fmtKm = (km) => km == null ? '' : `${fmtInt(km)} km`
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+    const cityName = (id) => mediaUrls[id] || `#${id}`
+    const shortName = (id) => esc(cityName(id).split(',')[0])
+    const regionName = (id) => { const p = cityName(id).split(',').map(s => s.trim()).filter(Boolean); return p.length > 1 ? esc(p[p.length - 1]) : '' }
 
     // Parse "lat, lon" / "lat lon" -> [lon, lat] (or null). Matches the
     // geographic index's encoding: lat/lon -> 3D unit-sphere vector.
@@ -224,12 +506,36 @@
     }
 
     // node id -> top HNSW level for the active index (set on each index load).
-    let nodeLevels = null
+    let nodeLevels = null, layerSizes = []
     const topLevelOf = (id) => (nodeLevels ? (nodeLevels[`${id}`] ?? 0) : 0)
     // GeoJSON point for a city carrying id + top level (for hover lookups).
     const cityFeature = (id) => ({ type: 'Feature',
       geometry: { type: 'Point', coordinates: lonlat(id) },
       properties: { id, level: topLevelOf(id) } })
+
+    // the small-world links between upper-layer (>=L1) nodes: for each node, its neighbor
+    // list at each level l>=1 (from the parsed hnswlib graph), colored by that level.
+    const buildHubLinks = () => {
+      const idx = feder?.federIndex?.index, levels = idx && idx.linkLists_levels
+      if (!levels) return fc([])
+      const seen = new Set(), feats = []
+      for (let i = 0; i < levels.length; i++) {
+        const perLevel = levels[i]; if (!perLevel || !perLevel.length) continue
+        const a = lonlat(i); if (!a) continue
+        for (let l = 0; l < perLevel.length; l++) {          // index l → graph level l+1
+          const nbrs = perLevel[l]; if (!nbrs) continue
+          for (const j of nbrs) {
+            if (j === i) continue
+            const key = (i < j ? i + '_' + j : j + '_' + i) + '_' + l
+            if (seen.has(key)) continue; seen.add(key)
+            const b = lonlat(j); if (!b) continue
+            feats.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: greatCircle(a, b, 1, 8) },
+              properties: { level: l + 1, color: levelColor(l + 1) } })
+          }
+        }
+      }
+      return fc(feats)
+    }
 
     // Great-circle arc as [lng,lat] points, longitudes unwrapped for clean
     // antimeridian crossings (renderWorldCopies handles the wrap).
@@ -294,30 +600,35 @@
     }
 
     // ---- map ---------------------------------------------------------------
+    const isMobile = () => window.matchMedia('(max-width: 760px)').matches
+    const HOME = () => ({ center: [10, 25], zoom: isMobile() ? 0.6 : 1.4 })
     const map = new maplibregl.Map({
-      container: 'map',
-      center: [10, 25], zoom: 1.4, renderWorldCopies: true,
-      style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#070f20' } }] },
+      container: 'map', ...HOME(), renderWorldCopies: true,
+      style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': theme().ocean } }] },
       attributionControl: false,
     })
+    window.__map = map   // debug hook
     map.dragRotate.disable()
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right')
+    map.touchZoomRotate.disableRotation()
 
     let isGlobe = true
     const fc = (features) => ({ type: 'FeatureCollection', features })
 
     // ---- animation state ---------------------------------------------------
-    let trace = null, playing = true, progress = 0, lastTs = null, rafId = null
-    const scrub = document.querySelector('#scrub'), speedEl = document.querySelector('#speed')
-    const playBtn = document.querySelector('#play-btn'), stepReadout = document.querySelector('#step-readout')
+    let trace = null, playing = true, progress = 0, lastTs = null, rafId = null, speedMul = 1
+    let camTarget = null, followPath = true, camLevel = 0   // "follow path" camera mode (on by default)
+    let lastPanelIdx = -2, fromMe = false
+    const scrub = $('#scrub'), playBtn = $('#play-btn'), stepCount = $('#step-count')
+    const narrationEl = $('#narration'), narrationSub = $('#narration-sub'), sheetSummary = $('#sheet-summary')
     let targetMarker = null, topkMarkers = []
 
-    const reasonText = (e) => {
-      if (!e) return { primary: '—', why: '' }
-      const name = (id) => mediaUrls[id] || `#${id}`
-      if (e.eventType === 'update_best') return { primary: `Step ${e.step} • L${e.level}: new best → ${name(e.targetId)}`, why: `dist ${e.dist.toFixed(4)} < ${Number.isFinite(e.prevBest) ? e.prevBest.toFixed(4) : '∞'}` }
-      if (e.eventType === 'pop_candidate') return { primary: `Step ${e.step} • L${e.level}: enter at ${name(e.targetId)}`, why: 'entry point for this level' }
-      return { primary: `Step ${e.step} • L${e.level}: check ${name(e.targetId)}`, why: `neighbor of ${name(e.sourceId)} • dist ${e.dist.toFixed(4)}` }
+    const ICON_PLAY = '<svg viewBox="0 0 16 16"><path d="M4 2.5v11l9.5-5.5z"/></svg>'
+    const ICON_PAUSE = '<svg viewBox="0 0 16 16"><path d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg>'
+    const ICON_REPLAY = '<svg viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 1-5.2 3.7l1.6.6A3.8 3.8 0 1 0 8 4.2V6L4.8 3.3 8 .7z"/></svg>'
+    const setPlayIcon = () => {
+      const done = progress >= 1
+      playBtn.innerHTML = playing ? ICON_PAUSE : done ? ICON_REPLAY : ICON_PLAY
+      playBtn.setAttribute('aria-label', playing ? 'Pause' : done ? 'Replay' : 'Play')
     }
 
     const clearCityMarkers = () => {
@@ -332,101 +643,421 @@
     }
     const makeMarker = (id, kind, color, label) => makeMarkerAt(lonlat(id), kind, color, label)
 
+    // "follow path": the camera is locked to the traveller (the moving front of the path).
+    // Its pose is a pure function of the timeline, so it can never fall behind: on a long
+    // hop it flies with the traveller and zooms out until both ends of the hop fit on screen,
+    // like Google Maps' fly-to. Upper layers sit zoomed out, layer 0 zoomed in.
+    const zoomForLevel = (lvl) => Math.max(2.7, Math.min(4.7, 4.7 - 0.75 * lvl)) - (isMobile() ? 0.6 : 0)
+    const viewShortSide = () => {
+      const p = map.getPadding(), el = map.getContainer()
+      return Math.max(160, Math.min(el.clientWidth - p.left - p.right, el.clientHeight - p.top - p.bottom))
+    }
+    // van Wijk & Nuij's fly-to curve (the one MapLibre's flyTo uses): zoom out and travel
+    // together so the map slides at an even speed. Given time fraction t of a flight of `km`
+    // from zoom z0 to z1, returns u (fraction of the distance covered) and the zoom.
+    const RHO = 1.42
+    const smooth = (t) => t * t * (3 - 2 * t)
+    // MapLibre's globe grows by 1/cos(latitude) at a fixed zoom, so a flight over the far north
+    // would race. Flights are planned in "globe zoom" (zoom - log2 cos lat), which fixes the
+    // globe's scale on screen (px per km), and turned back into map zoom along the path.
+    const gz = (z, lat) => z - Math.log2(Math.max(0.05, Math.cos(lat * Math.PI / 180)))
+    const flyParams = (g0, g1, km) => {
+      const r2 = RHO * RHO, w0 = viewShortSide(), w1 = w0 / 2 ** (g1 - g0)
+      const u1 = km * 512 * 2 ** g0 / 40075                      // the hop in px at the start
+      if (u1 < 1) return { u1, w0, w1, S: Math.abs(Math.log(w1 / w0)) / RHO }
+      const r = (i) => { const b = (w1 * w1 - w0 * w0 + (i ? -1 : 1) * r2 * r2 * u1 * u1) / (2 * (i ? w1 : w0) * r2 * u1)
+        return Math.log(Math.sqrt(b * b + 1) - b) }
+      const r0 = r(0)
+      return { u1, w0, w1, r0, S: (r(1) - r0) / RHO }
+    }
+    // the curve's length in screen widths (van Wijk's S): how long a flight should take
+    const flyLength = (a, za, b, zb) => flyParams(gz(za, a[1]), gz(zb, b[1]), haversineKm(a, b) || 0).S
+    // van Wijk & Nuij's fly-to curve (the one MapLibre's flyTo uses): zoom out and travel
+    // together so the map slides at an even speed
+    const flightPose = (a, za, b, zb, t) => {
+      const g0 = gz(za, a[1]), P = flyParams(g0, gz(zb, b[1]), haversineKm(a, b) || 0)
+      const k = smooth(Math.max(0, Math.min(1, t))), s = k * P.S, r2 = RHO * RHO
+      let u, w
+      if (P.r0 == null) { u = k; w = Math.exp((P.w1 < P.w0 ? -1 : 1) * RHO * s) }
+      else {
+        w = Math.cosh(P.r0) / Math.cosh(P.r0 + RHO * s)
+        u = P.w0 * ((Math.cosh(P.r0) * Math.tanh(P.r0 + RHO * s) - Math.sinh(P.r0)) / r2) / P.u1
+      }
+      const center = greatCircle(a, b, Math.max(0, Math.min(1, u)), 24).at(-1)
+      const g = Math.max(isMobile() ? -0.2 : 0.3, g0 - Math.log2(w))
+      return { center, zoom: g - gz(0, center[1]) }
+    }
+    // the hop the traveller is flying at event e: both ends sit at that layer's zoom
+    const hopPose = (k, frac) => {
+      const g = trace.greedy, z = zoomForLevel(trace.events[g[k].eventIndex].level)
+      const a = lonlat(g[k - 1].id), b = lonlat(g[k].id)
+      if (!a || !b) return { center: b || a || map.getCenter().toArray(), zoom: z }
+      return flightPose(a, z, b, z, frac)
+    }
+    // the camera pose at fractional event index x
+    const camPose = (x) => {
+      const h = headState(x), e = Math.min(trace.events.length - 1, Math.floor(x))
+      // zoom eases in over the first event of each new layer (the "drop")
+      let zoom = zoomForLevel(trace.events[e].level)
+      if (trace.dropAt[e]) zoom = zoomForLevel(trace.events[e].level + 1) +
+        (zoom - zoomForLevel(trace.events[e].level + 1)) * easeInOut(Math.max(0, Math.min(1, x - e)))
+      return h.flyK < 0 ? { center: h.pos, zoom } : hopPose(h.flyK, h.flyFrac)
+    }
+    // a short blended flight from wherever the camera is to the locked pose (search start,
+    // Follow switched back on); playback holds still until it lands
+    let camBlend = null
+    const startCamBlend = (ms = 900) => {
+      map.stop()
+      const c = map.getCenter()
+      camBlend = { from: [c.lng, c.lat], zoom: map.getZoom(), t0: performance.now(), ms }
+    }
+    // keep the followed point centered in the part of the map the panels don't cover
+    const updatePadding = () => {
+      const panel = $('#panel'), player = $('#player')
+      document.documentElement.style.setProperty('--player-h', player.offsetHeight + 'px')
+      if (isMobile()) {
+        const sheet = panel.offsetHeight
+        document.documentElement.style.setProperty('--sheet-h', sheet + 'px')
+        map.setPadding({ top: 40, left: 0, right: 0, bottom: sheet + player.offsetHeight + 24 })
+      } else {
+        map.setPadding({ top: 0, left: 0, right: panel.offsetWidth + 24, bottom: player.offsetHeight + 24 })
+      }
+    }
+
+    // Shared timeline: every event/comparison gets equal base time (comparisons are equal-cost
+    // in real HNSW — truthful), and each greedy JUMP event additionally dwells for a travel time
+    // ∝ its arc length (sqrt-softened). The extra time is the *traversal* animation, not a faster
+    // comparison — so the head never lags the comparison front, only the hops are stretched.
+    const buildTimeline = (tr) => {
+      const total = tr.events.length, g = tr.greedy
+      const TRAVEL = 0.12                            // hop travel-time scale (per sqrt-km)
+      const w = new Float64Array(total).fill(1)      // base: one equal time slice per comparison
+      tr.minSecs = new Float64Array(total)           // real seconds an event must last, at any speed
+      tr.dropAt = new Uint8Array(total)              // first event of each lower layer: zoom in
+      for (let k = 1; k < g.length; k++) {
+        const e = g[k].eventIndex; if (e >= total) continue
+        const arc = haversineKm(lonlat(g[k - 1].id), lonlat(g[k].id)) || 0
+        // upper layers glide the arc; layer-0 best changes glide too, but quickly (most are a
+        // few km, and a sudden snap would jerk the locked camera)
+        w[e] += g[k].level >= 1 ? TRAVEL * Math.sqrt(arc + 50) : TRAVEL * Math.sqrt(arc)
+        // never rushed, at any speed: 0.6 screen widths of fly-to path per second, so the map
+        // peaks near 600 px/s on a laptop. A 6,500 km top-layer hop takes ~2.5 s, a 30 km one ~0.
+        const z = zoomForLevel(tr.events[e].level)
+        tr.minSecs[e] = Math.min(3, flyLength(lonlat(g[k - 1].id), z, lonlat(g[k].id), z) / 0.6)
+      }
+      for (let e = 1; e < total; e++) if (tr.events[e].level < tr.events[e - 1].level) {
+        tr.dropAt[e] = 1; w[e] += 3; tr.minSecs[e] = Math.max(tr.minSecs[e], 0.45)
+      }
+      const cum = new Float64Array(total + 1)
+      for (let e = 0; e < total; e++) cum[e + 1] = cum[e] + w[e]
+      const W = cum[total] || 1
+      for (let i = 0; i <= total; i++) cum[i] /= W
+      return cum
+    }
+    const scheduleEventIdx = (T) => {           // normalized time -> fractional event index
+      const cum = trace.cum, total = trace.events.length
+      if (!cum) return T * total
+      let lo = 0, hi = total
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] <= T) lo = mid + 1; else hi = mid }
+      const e = Math.max(0, lo - 1), d = cum[e + 1] - cum[e]
+      return e + (d > 0 ? (T - cum[e]) / d : 0)
+    }
+
+    // ---- side panel: layer table + plain-English narration -------------------
+    const renderLayers = (activeLevel, idx, done) => {
+      const top = trace.topLevel
+      let html = '<li class="hd"><span class="sw"></span><span>Layer</span><span class="num">Cities</span><span class="num">Checks</span></li>'
+      for (let l = top; l >= 0; l--) {
+        const state = done || l > activeLevel ? 'done' : l === activeLevel ? 'active' : 'todo'
+        const checks = state === 'done' ? trace.levelChecks[l]
+          : state === 'active' ? trace.levelPos[idx] : 0
+        html += `<li class="${state}"><span class="sw" style="background:${levelColor(l)}"></span>` +
+          `<span>Layer ${l}${l === top ? ' <span class="muted">(entry)</span>' : ''}</span>` +
+          `<span class="num">${fmtInt(layerSizes[l] ?? 0)}</span><span class="num">${fmtInt(checks)}</span></li>`
+      }
+      $('#layers').innerHTML = html
+    }
+    const kmFromQuery = (id) => trace.queryLL ? haversineKm(trace.queryLL, lonlat(id)) : null
+    const narrate = (e, i) => {
+      const L = e.level, prev = trace.events[i - 1]
+      const fresh = !prev || prev.level !== L
+      if (e.eventType === 'pop_candidate') {
+        if (i === 0) return `Enter layer ${L} at <b>${shortName(e.targetId)}</b>, the graph's entry point.`
+        if (fresh) return `No neighbour is closer. Drop to layer ${L} and continue from <b>${shortName(e.targetId)}</b>.`
+        return `Layer ${L}: look at the neighbours of <b>${shortName(e.targetId)}</b>.`
+      }
+      if (e.eventType === 'update_best') return `<b>${shortName(e.targetId)}</b> is the closest city so far. ${L >= 1 ? 'Move there.' : 'Keep it.'}`
+      return `Check <b>${shortName(e.targetId)}</b>, a neighbour of ${shortName(e.sourceId)}. Not closer.`
+    }
+    const narrateSub = (e) => {
+      const km = kmFromQuery(e.targetId)
+      const best = Number.isFinite(e.prevBest) ? e.prevBest : e.bestDist
+      return `distance ${e.dist.toFixed(3)}  ·  best ${(e.eventType === 'update_best' ? e.bestDist : best).toFixed(3)}` +
+        (km != null ? `  ·  ${fmtKm(km)} away` : '')
+    }
+    const renderPanel = (eventIdx, done) => {
+      const key = done ? -1 : eventIdx
+      if (key === lastPanelIdx) return
+      lastPanelIdx = key
+      renderTopkPanel(eventIdx, done)
+      const e = trace.events[eventIdx]
+      const activeLevel = e ? e.level : trace.topLevel
+      renderLayers(activeLevel, eventIdx, done)
+      if (done) {
+        narrationEl.innerHTML = `Found the top 10 with <b>${fmtInt(trace.checks)}</b> distance checks.`
+        narrationSub.textContent = `A full scan would check all ${fmtInt(cityCount)} cities.`
+        const first = trace.topk.find(t => t.rank === 1)
+        sheetSummary.innerHTML = first
+          ? `Done: <b>${fmtInt(trace.checks)}</b> checks. Nearest is ${shortName(first.id)}${kmFromQuery(first.id) != null ? ', ' + fmtKm(kmFromQuery(first.id)) : ''}`
+          : `Done: ${fmtInt(trace.checks)} checks`
+      } else if (e) {
+        narrationEl.innerHTML = narrate(e, eventIdx)
+        narrationSub.textContent = narrateSub(e)
+        sheetSummary.innerHTML = `<span style="color:${levelColor(activeLevel)}">●</span> Layer ${activeLevel}  ·  ${narrate(e, eventIdx).replace(/<[^>]+>/g, '')}`
+      }
+    }
+
+    // where the traveller is at fractional event index x: the last node it reached, or the
+    // hop it is flying (flyK) and how far along (flyFrac)
+    const headState = (x) => {
+      const greedy = trace.greedy
+      let lastReached = 0, flyK = -1, flyFrac = 0
+      for (let k = 1; k < greedy.length; k++) {
+        const rf = Math.max(0, Math.min(1, x - greedy[k].eventIndex))
+        if (rf >= 1) { lastReached = k; continue }
+        if (rf > 0) { flyK = k; flyFrac = rf }
+        break
+      }
+      // the traveller moves along the same curve as the camera, so it stays centred
+      const pos = flyK >= 0 ? hopPose(flyK, flyFrac).center : lonlat(greedy[lastReached].id)
+      return { lastReached, flyK, flyFrac, pos }
+    }
+    window.__headAt = (x) => headState(x).pos     // used by follow_sim.js
+    window.__camPose = (x) => camPose(x)
+    window.__advance = (p, dt) => advanceProgress(p, dt)
+
+    const applyCamera = (eIdx) => {
+      const pose = camPose(eIdx)
+      if (camBlend) {
+        const f = Math.min(1, (performance.now() - camBlend.t0) / camBlend.ms)
+        const p = flightPose(camBlend.from, camBlend.zoom, pose.center, pose.zoom, f)
+        if (f >= 1) camBlend = null
+        map.jumpTo(p)
+      } else map.jumpTo(pose)
+    }
+
     const renderFrame = () => {
       if (!trace || !map.getSource('arcs')) return
       const { events, greedy, visited, targetId } = trace
       const total = events.length
-      const eventIdx = Math.min(total - 1, Math.floor(progress * total))
+      // One shared clock: comparisons advance at a constant base rate (equal-cost, truthful),
+      // and each greedy jump event dwells for its travel time. floor gives the comparison front;
+      // the fractional part during a jump-event dwell is how far the arc has flown to that node.
+      const eIdx = scheduleEventIdx(progress)
+      const eventIdx = Math.min(total - 1, Math.floor(eIdx))
+      const done = progress >= 0.999
 
-      // visited dots
+      // visited dots (comparisons)
       const vfeats = visited.filter(v => v.eventIndex <= eventIdx).map(v => cityFeature(v.id))
       map.getSource('visited').setData(fc(vfeats))
 
-      // greedy arcs (completed segments + one in-progress)
-      const revealed = greedy.filter(g => g.eventIndex <= eventIdx)
+      // greedy path: a node is "reached" as the clock dwells on its jump event (arc flies in),
+      // so the head tracks the comparison front (no lag) and long hops get travel time.
+      const { lastReached, flyK, flyFrac, pos } = headState(eIdx)
       const segs = []
-      for (let i = 0; i < revealed.length - 1; i++)
-        segs.push({ a: lonlat(revealed[i].id), b: lonlat(revealed[i + 1].id), frac: 1, level: revealed[i + 1].level })
-      const next = greedy[revealed.length]
-      let headNode = revealed.length ? revealed[revealed.length - 1] : null
-      if (revealed.length > 0 && next) {
-        const prev = revealed[revealed.length - 1]
-        const span = Math.max(1, next.eventIndex - prev.eventIndex)
-        const f = easeInOut(Math.max(0, Math.min(1, (eventIdx - prev.eventIndex) / span)))
-        if (f > 0) { segs.push({ a: lonlat(prev.id), b: lonlat(next.id), frac: f, level: next.level }); }
+      for (let i = 0; i < lastReached; i++)
+        segs.push({ a: lonlat(greedy[i].id), b: lonlat(greedy[i + 1].id), frac: 1, level: greedy[i + 1].level })
+      let headNode = greedy[lastReached]
+      camTarget = headNode ? lonlat(headNode.id) : null; camLevel = headNode ? headNode.level : 0
+      if (flyK >= 0) {
+        const a = lonlat(greedy[flyK - 1].id), b = lonlat(greedy[flyK].id)
+        const fe = (haversineKm(a, pos) || 0) / Math.max(1e-6, haversineKm(a, b) || 0)   // drawn arc ends at the traveller
+        segs.push({ a, b, frac: Math.min(1, fe), level: greedy[flyK].level })
+        camTarget = pos; camLevel = greedy[flyK].level
+        headNode = greedy[flyK]
       }
+      if (followPath && camTarget && (playing || camBlend)) applyCamera(eIdx)
       const afeats = segs.map(s => ({ type: 'Feature',
         geometry: { type: 'LineString', coordinates: greatCircle(s.a, s.b, s.frac) },
         properties: { color: levelColor(s.level) } }))
       map.getSource('arcs').setData(fc(afeats))
 
-      // head marker
-      const hfeat = headNode ? [{ type: 'Feature', geometry: { type: 'Point', coordinates: lonlat(headNode.id) },
+      // head marker at the current front (fly tip, or last reached node)
+      const hfeat = (camTarget && headNode) ? [{ type: 'Feature', geometry: { type: 'Point', coordinates: camTarget },
         properties: { color: levelColor(headNode.level), id: +headNode.id, level: topLevelOf(headNode.id) } }] : []
       map.getSource('head').setData(fc(hfeat))
 
-      // top-k DOM markers only at the end
-      if (progress >= 0.999 && topkMarkers.length === 0)
-        trace.topk.forEach((t) => { if (t.rank !== 0 && lonlat(t.id)) topkMarkers.push(makeMarker(t.id, 'topk', '#F36E4B', `${t.rank}. ${(mediaUrls[t.id] || '').split(',')[0]}`)) })
-      else if (progress < 0.999 && topkMarkers.length) { topkMarkers.forEach(m => m.remove()); topkMarkers = [] }
+      // intermediate comparisons: glow the neighbors most recently compared to the query
+      // (each event = one distance evaluation), fading over a trailing window; clears at end.
+      const WIN = 12, glowFeats = [], edgeFeats = []
+      if (!done) {
+        for (let i = Math.max(0, eventIdx - WIN + 1); i <= eventIdx; i++) {
+          const e = events[i], ll = e && lonlat(e.targetId); if (!ll) continue
+          glowFeats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: ll }, properties: { g: 1 - (eventIdx - i) / WIN } })
+        }
+        const cur = events[eventIdx]
+        if (cur && cur.sourceId !== cur.targetId) { const a = lonlat(cur.sourceId), b = lonlat(cur.targetId); if (a && b) edgeFeats.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: greatCircle(a, b) }, properties: {} }) }
+      }
+      map.getSource('compare-glow').setData(fc(glowFeats))
+      map.getSource('compare-edge').setData(fc(edgeFeats))
 
-      const r = reasonText(events[eventIdx])
-      stepReadout.innerHTML = `${r.primary}<br><span class="why">${r.why}</span><br><span class="why">${Math.round(progress * 100)}% • best ${events[eventIdx]?.bestDist?.toFixed(4) ?? '—'}</span>`
+      // top-k DOM markers only at the end
+      if (done && topkMarkers.length === 0)
+        trace.topk.forEach((t) => { if (t.rank >= 1 && t.rank <= TOP_K && lonlat(t.id)) topkMarkers.push(makeMarker(t.id, 'topk', 'var(--hot)', t.rank <= 3 ? `${t.rank}. ${shortName(t.id)}` : `${t.rank}`)) })
+      else if (!done && topkMarkers.length) { topkMarkers.forEach(m => m.remove()); topkMarkers = [] }
+
+      renderPanel(eventIdx, done)
+      stepCount.textContent = `${fmtInt(done ? total : eventIdx + 1)} / ${fmtInt(total)}`
       scrub.value = String(Math.round(progress * 1000))
     }
 
-    const renderLevelLegend = () => {
-      const levels = Array.from(new Set(trace.greedy.map(n => n.level))).sort((a, b) => b - a)
-      document.querySelector('#legend-levels').innerHTML = levels.map(l =>
-        `<div><span class="sw" style="background:${levelColor(l)}"></span>L${l} best-path</div>`).join('')
+    // when a search ends, zoom out to show the query and all ten results
+    const frameResults = () => {
+      if (!trace?.queryLL) return
+      const q = trace.queryLL, pts = [q]
+      trace.topk.forEach(t => { const ll = t.rank >= 1 && lonlat(t.id); if (ll) pts.push(ll) })
+      let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity
+      for (const [lng0, lat] of pts) {
+        let lng = lng0; while (lng - q[0] > 180) lng -= 360; while (lng - q[0] < -180) lng += 360
+        w = Math.min(w, lng); e = Math.max(e, lng); s = Math.min(s, lat); n = Math.max(n, lat)
+      }
+      const cam = map.cameraForBounds([[w, s], [e, n]], { padding: 70, maxZoom: 8 })
+      if (cam) map.easeTo({ ...cam, zoom: Math.max(isMobile() ? 0.4 : 1.2, cam.zoom), duration: 1400 })
     }
-    const renderTopkPanel = () => {
-      renderLevelLegend()
-      const body = document.querySelector('#topk-body')
-      const tgt = trace.targetLngLat || (trace.targetId != null ? lonlat(trace.targetId) : null)
-      document.querySelector('#topk-ctx').textContent = `Query: ${trace.queryLabel}`
-      body.innerHTML = ''
-      trace.topk.forEach((t) => {
-        const geo = tgt ? haversineKm(tgt, lonlat(t.id)) : null
-        const tr = document.createElement('tr')
-        if (t.rank === 0) tr.style.color = '#9fb2d0'  // the self-match (query itself)
-        tr.innerHTML = `<td>${t.rank}</td><td>${mediaUrls[t.id] || '#' + t.id}</td>` +
-          `<td class="dist">${Number.isFinite(t.dis) ? t.dis.toFixed(4) : '—'}</td>` +
-          `<td class="geo">${geo == null ? '—' : Math.round(geo)}</td>`
-        body.appendChild(tr)
-      })
+
+    // exact top-K by great-circle distance: the ground truth for the geographic index
+    const exactTopIds = (ll, excludeId) => {
+      const ex = excludeId != null ? String(excludeId) : null, all = []
+      for (let i = 0; i < geoCoords.length; i++) {
+        const g = geoCoords[i]; if (!g || String(i) === ex) continue
+        all.push([haversineKm(ll, [g.lon, g.lat]), i])
+      }
+      all.sort((a, b) => a[0] - b[0])
+      return all.slice(0, TOP_K).map(x => String(x[1]))
+    }
+    // the best 10 cities checked so far on layer 0: the result list HNSW keeps while it searches
+    const runningTopk = (eventIdx) => {
+      const best = new Map(), self = trace.targetId != null ? String(trace.targetId) : null
+      for (let i = 0; i <= eventIdx; i++) {
+        const e = trace.events[i]
+        if (e.level !== 0 || e.targetId === self) continue
+        if (!best.has(e.targetId) || e.dist < best.get(e.targetId)) best.set(e.targetId, e.dist)
+      }
+      return [...best].sort((a, b) => a[1] - b[1]).slice(0, TOP_K).map(([id, dis], i) => ({ id, dis, rank: i + 1 }))
+    }
+    let prevTopIds = new Set()
+    const renderTopkPanel = (eventIdx = trace.events.length - 1, done = true) => {
+      const shown = done ? trace.topk.filter(t => t.rank >= 1 && t.rank <= TOP_K) : runningTopk(eventIdx)
+      $('#topk-ctx').textContent = trace.queryLabel
+      const recallEl = $('#recall')
+      if (!shown.length) {
+        $('#topk').innerHTML = `<li class="wait">Fills in on layer 0, the last layer.</li>`
+        recallEl.textContent = ''; prevTopIds = new Set(); return
+      }
+      $('#topk').innerHTML = shown.map(t => {
+        const km = kmFromQuery(t.id)
+        const tip = `${cityName(t.id)}  ·  distance ${Number.isFinite(t.dis) ? t.dis.toFixed(4) : '?'}`
+        const fresh = !done && prevTopIds.size && !prevTopIds.has(String(t.id))
+        return `<li class="${fresh ? 'new' : ''}" title="${esc(tip)}"><span class="rk">${t.rank}</span>` +
+          `<span class="nm">${shortName(t.id)}<span class="rg">${regionName(t.id)}</span></span>` +
+          `<span class="km">${km == null ? '' : fmtKm(km)}</span></li>`
+      }).join('')
+      prevTopIds = new Set(shown.map(t => String(t.id)))
+      if (!done) { recallEl.textContent = `Best ${shown.length} ${shown.length === 1 ? 'city' : 'cities'} checked so far. The list can still change.`; return }
+      // recall vs a full scan: exact for the geographic index (its vectors are the coordinates)
+      if (sourceKind() === 'geo' && trace.queryLL) {
+        const exact = new Set(exactTopIds(trace.queryLL, trace.targetId))
+        const hits = shown.filter(t => exact.has(String(t.id))).length
+        recallEl.textContent = hits === TOP_K
+          ? `Same 10 cities as a full scan of all ${fmtInt(cityCount)}.`
+          : `${Math.round(100 * hits / TOP_K)}% of these match a full scan of all ${fmtInt(cityCount)} cities.`
+      } else if (sourceKind() === 'embed') {
+        recallEl.textContent = 'Nearest by name embedding, so the km column can jump around.'
+      } else recallEl.textContent = ''
     }
 
     // ---- animation loop ----------------------------------------------------
+    // advance the clock by dt real seconds: equal time per event at the chosen speed, but an
+    // event with a minimum duration (a long hop, a layer drop) is never rushed
+    // (a fast frame is split at event edges, so it can't skip half of a hop in one go)
+    const advanceProgress = (p, dt) => {
+      const total = trace.events.length, cum = trace.cum
+      const base = speedMul / Math.max(10, total / 10)    // timeline per second; 1x = 10 events/s
+      for (let guard = 0; dt > 1e-6 && p < 1 && guard < 64; guard++) {
+        const e = Math.min(total - 1, Math.floor(scheduleEventIdx(p))), ms = trace.minSecs[e]
+        const rate = ms > 0 ? Math.min(base, (cum[e + 1] - cum[e]) / ms) : base
+        const need = (cum[e + 1] - p) / rate
+        if (need >= dt) { p += rate * dt; dt = 0 } else { p = cum[e + 1] + 1e-9; dt -= need }
+      }
+      return Math.min(1, p)
+    }
     const tick = (ts) => {
       if (lastTs == null) lastTs = ts
-      const dt = (ts - lastTs) / 1000; lastTs = ts
+      const dt = Math.min(0.25, (ts - lastTs) / 1000); lastTs = ts   // a backgrounded tab must not jump
       if (playing && trace) {
-        const speed = parseFloat(speedEl.value) || 1
-        const dur = Math.max(2.5, trace.events.length / 40)
-        progress = Math.min(1, progress + (dt * speed) / dur)
+        // hold the search still while the camera flies in (follow mode)
+        if (!(camBlend && followPath)) progress = advanceProgress(progress, dt)
         renderFrame()
-        if (progress >= 1) { playing = false; playBtn.textContent = '↻ Replay' }
+        if (progress >= 1) { playing = false; setPlayIcon(); if (followPath) frameResults() }
       }
       if (playing) rafId = requestAnimationFrame(tick); else { rafId = null; lastTs = null }
     }
     const startLoop = () => { if (rafId == null && playing) { lastTs = null; rafId = requestAnimationFrame(tick) } }
-
-    playBtn.addEventListener('click', () => {
+    const togglePlay = () => {
       if (!trace) return
       if (progress >= 1) progress = 0
       playing = !playing
-      playBtn.textContent = playing ? '⏸ Pause' : (progress >= 1 ? '↻ Replay' : '▶ Play')
+      setPlayIcon()
       if (playing) startLoop()
-    })
+    }
+    const pause = () => { playing = false; setPlayIcon() }
+    // step one event while paused: land at the end of the next/previous event
+    const stepBy = (d) => {
+      if (!trace) return
+      pause()
+      const total = trace.events.length
+      const cur = progress >= 0.999 ? total - 1 : Math.min(total - 1, Math.floor(scheduleEventIdx(progress)))
+      const next = Math.max(0, Math.min(total - 1, cur + d))
+      progress = next >= total - 1 && d > 0 ? 1 : Math.max(0, trace.cum[next + 1] - 1e-7)
+      renderFrame(); setPlayIcon()
+      if (followPath && progress >= 1) frameResults()
+      else if (followPath && camTarget) map.easeTo({ ...camPose(scheduleEventIdx(progress)), duration: 300 })
+    }
+
+    playBtn.addEventListener('click', togglePlay)
     scrub.addEventListener('input', () => {
       if (!trace) return
-      playing = false; playBtn.textContent = '▶ Play'
+      pause()
       progress = (+scrub.value) / 1000; renderFrame()
+      // the slider replays the same camera path as playback
+      if (followPath && progress < 0.999) { camBlend = null; map.jumpTo(camPose(scheduleEventIdx(progress))) }
+    })
+    document.querySelectorAll('#speed button').forEach(b => b.addEventListener('click', () => {
+      speedMul = parseFloat(b.dataset.s)
+      document.querySelectorAll('#speed button').forEach(x => x.classList.toggle('on', x === b))
+    }))
+    document.addEventListener('keydown', (e) => {
+      if ((e.target instanceof Element && e.target.closest('input, select, textarea, dialog')) || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === ' ') { e.preventDefault(); togglePlay() }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); stepBy(1) }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); stepBy(-1) }
     })
 
     // ---- search ------------------------------------------------------------
-    let feder = null, wordToId = {}, lastRun = null
+    let feder = null, wordToId = {}, shortToId = {}, lastRun = null
+    // forgiving city lookup: case and accents ignored; "paris" or "paris, france" finds
+    // "Paris, Île-de-France, France" (first = lowest id, i.e. the dataset's own order)
+    const norm = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+    const findCity = (q) => {
+      const nq = norm(q)
+      if (wordToId[nq] != null) return wordToId[nq]
+      const parts = nq.split(',').map(x => x.trim()).filter(Boolean)
+      const cands = shortToId[parts[0]]
+      if (!cands) return null
+      if (parts.length === 1) return cands[0]
+      const want = parts.slice(1)
+      return cands.find(id => { const n = norm(mediaUrls[id]); return want.every(w => n.includes(w)) }) ?? null
+    }
 
     // (Re)load an index file as the active search source, then replay the last
     // query against it (so switching Embedding<->Geographic shows the contrast).
@@ -434,27 +1065,28 @@
       if (!map.getSource('all-cities')) return
       map.getSource('all-cities').setData(fc(
         geoCoords.map((g, i) => g ? cityFeature(i) : null).filter(Boolean)))
-      // always-on L2/L3 hubs
+      // always-on upper-layer hubs (L1/L2/L3)
       if (map.getSource('hubs')) map.getSource('hubs').setData(fc(
-        geoCoords.map((g, i) => (g && topLevelOf(i) >= 2) ? cityFeature(i) : null).filter(Boolean)))
-      // legend counts (by displayed color: purple = top level 2, green = top level >= 3)
-      let l2 = 0, l3 = 0
-      if (nodeLevels) for (const k in nodeLevels) { const lvl = nodeLevels[k]; if (lvl >= 3) l3++; else if (lvl === 2) l2++ }
-      document.querySelector('#l2-count').textContent = `(${l2})`
-      document.querySelector('#l3-count').textContent = `(${l3})`
+        geoCoords.map((g, i) => (g && topLevelOf(i) >= 1) ? cityFeature(i) : null).filter(Boolean)))
+      // small-world links among >=L1 nodes (built once per dataset; shown via toggle)
+      if (map.getSource('hub-links')) map.getSource('hub-links').setData(buildHubLinks())
+      // cities per layer: a node with top level t sits on layers 0..t
+      cityCount = geoCoords.filter(Boolean).length
+      const perTop = []
+      if (nodeLevels) for (const k in nodeLevels) { const t = nodeLevels[k]; if (t >= 1) perTop[t] = (perTop[t] || 0) + 1 }
+      layerSizes = [cityCount]
+      for (let l = perTop.length - 1, acc = 0; l >= 1; l--) { acc += perTop[l] || 0; layerSizes[l] = acc }
+      const upper = layerSizes.map((n, l) => l >= 1 ? `${fmtInt(n)} on layer ${l}` : null).filter(Boolean)
+      $('#help-layers').textContent = upper.length ? `. Here that's ${upper.join(', ')}, out of ${fmtInt(cityCount)} cities` : ''
     }
     // index-download progress bar
-    const dlBar = document.querySelector('#dl-bar')
-    const dlFill = document.querySelector('#dl-fill')
-    const dlText = document.querySelector('#dl-text')
+    const dlBar = $('#dl-bar'), dlFill = $('#dl-fill')
     const mb = (b) => (b / 1048576).toFixed(0)
-    const showDl = () => { dlBar.style.display = 'block'; dlFill.style.width = '0%'; dlText.textContent = 'downloading index…' }
+    const showDl = () => { dlBar.style.display = 'block'; dlFill.style.width = '0%' }
     const hideDl = () => { dlBar.style.display = 'none' }
     const setDl = (frac, recv, total) => {
       dlFill.style.width = Math.round(frac * 100) + '%'
-      dlText.textContent = total
-        ? `downloading index… ${Math.round(frac * 100)}% (${mb(recv)} / ${mb(total)} MB)`
-        : `downloading index… ${mb(recv)} MB`
+      setStatus(total ? `Downloading index… ${Math.round(frac * 100)}% of ${mb(total)} MB` : `Downloading index… ${mb(recv)} MB`)
     }
     // Stream the index .bin so we can show progress, then hand the in-memory
     // blob to feder (feder fetches the blob URL instantly). Returns a blob URL.
@@ -484,52 +1116,67 @@
     }
 
     const loadIndex = async (file) => {
-      setStatus(`Loading index "${file}"…`)
+      if (!file) { setStatus(`No ${SOURCE_NAMES[sourceKind()]} index for this dataset.`, true); return }
+      setStatus(`Loading the ${SOURCE_NAMES[sourceKind()]} index…`)
       let blobUrl = null
       try {
         blobUrl = await fetchIndexWithProgress(file)
       } catch (err) {
-        feder = null; hideDl()
-        setStatus(`Index "${file}" not available yet (the ${sourceKind()} index for this dataset may still be building).`, true)
+        feder = null; hideDl(); setLoading(null)
+        setStatus(`Couldn't load the ${SOURCE_NAMES[sourceKind()]} index (${err.message}).`, true)
         return
       }
       try {
+        setStatus('Reading the graph…')
         feder = new Feder({ filePath: blobUrl, source: 'hnswlib' })
         await feder.initFederPromise
         await feder.federIndex.getVectorsCount()
       } catch (err) {
-        feder = null
-        setStatus(`Failed to load index "${file}": ${err.message}`, true)
+        feder = null; setLoading(null)
+        setStatus(`Couldn't read the index: ${err.message}`, true)
         return
       } finally {
         if (blobUrl) URL.revokeObjectURL(blobUrl)
         hideDl()
       }
       nodeLevels = await feder.federIndex.getHnswNodeLevels()
+      window.__feder = feder   // debug: inspect graph structure
       rebuildAllCities()
+      setStatus('')
+      const k = sourceKind()
       if (lastRun?.type === 'id') await runByTargetId(lastRun.id)
-      else if (lastRun?.type === 'latlon' && (sourceKind() === 'geo' || sourceKind() === 'learned')) await runByLatLon(lastRun.lat, lastRun.lon)
-      else if (lastRun?.type === 'geocoord' && sourceKind() === 'geoclip') await runByGeoclipCoord(lastRun.lat, lastRun.lon)
-      else if (lastRun?.type === 'vector' && sourceKind() === 'embed') await runByVector(lastRun.vector, lastRun.label, lastRun.targetLL)
+      else if (lastRun?.type === 'latlon' && (k === 'geo' || k === 'learned')) await runByLatLon(lastRun.lat, lastRun.lon)
+      else if (lastRun?.type === 'geocoord' && k === 'geoclip') await runByGeoclipCoord(lastRun.lat, lastRun.lon)
+      else if (lastRun?.type === 'vector' && k === 'embed') await runByVector(lastRun.vector, lastRun.label, lastRun.targetLL)
+      else if (lastRun?.type === 'latlon' || lastRun?.type === 'near') {
+        // a point (or a city from another dataset): query the nearest indexed city
+        const hit = nearestCityId(lastRun.lat, lastRun.lon)
+        if (hit) await runByTargetId(hit.id); else await runByTargetId(Math.floor(Math.random() * mediaUrls.length))
+      }
       else await runByTargetId(Math.floor(Math.random() * mediaUrls.length))
     }
     // Load a dataset's names/geo module, rebuild the autocomplete, then load
-    // its active index. Resets lastRun (node ids differ across datasets).
+    // its active index. Node ids differ across datasets, so the last query is
+    // carried over by position (nearest city in the new dataset).
     const loadDataset = async (key) => {
       const ds = DATASETS[key]
-      setStatus(`Loading dataset "${ds.label}"…`)
+      const carry = trace?.queryLL ? { type: lastRun?.type === 'latlon' ? 'latlon' : 'near', lat: trace.queryLL[1], lon: trace.queryLL[0] } : null
+      // the old search's city ids mean nothing in the new dataset: stop drawing it
+      playing = false; trace = null; camBlend = null; setPlayIcon()
+      setStatus(`Loading ${ds.label}…`)
       const mod = await import(`${ds.words}?ts=${Date.now()}`)
       mediaUrls = mod.mediaUrls || mod.default || []
       geoCoords = mod.geoCoords || []
-      wordToId = {}
-      const dl = document.querySelector('#query-list'); dl.innerHTML = ''
+      wordToId = {}; shortToId = {}
+      const dl = $('#query-list'); dl.innerHTML = ''
       const frag = document.createDocumentFragment()
       mediaUrls.forEach((name, id) => {
-        wordToId[String(name).toLowerCase()] = id
+        const n = norm(name), sn = n.split(',')[0].trim()
+        wordToId[n] = id; (shortToId[sn] ||= []).push(id)
         if (id < 3000) { const o = document.createElement('option'); o.value = name; frag.appendChild(o) }
       })
       dl.appendChild(frag)
-      lastRun = null
+      lastRun = carry
       await loadIndex(activeIndexFile())
     }
     const startTrace = (sr, targetId, queryLabel, targetLngLat = null) => {
@@ -540,47 +1187,57 @@
         const isSelf = targetId != null && String(t.id) === String(targetId)
         return { id: t.id, dis: t.dis, rank: isSelf ? 0 : nbr++ }
       })
+      const topLevel = Math.max(0, (sr?.searchRecords?.length ?? 1) - 1)
+      // per-layer distance checks (entering a node is not a new check)
+      const levelChecks = new Array(topLevel + 1).fill(0), levelPos = new Array(events.length)
+      events.forEach((e, i) => { if (e.eventType !== 'pop_candidate') levelChecks[e.level]++; levelPos[i] = levelChecks[e.level] })
       trace = { events, greedy: buildGreedyPath(sr, events), visited: buildVisitedOrder(events),
-        targetId, targetLngLat, topk, queryLabel }
+        targetId, targetLngLat, topk, queryLabel, topLevel, levelChecks, levelPos,
+        checks: levelChecks.reduce((a, b) => a + b, 0),
+        queryLL: targetLngLat || (targetId != null ? lonlat(targetId) : null) }
+      trace.cum = buildTimeline(trace)
+      window.__trace = trace   // debug hook (per-jump timing)
       clearCityMarkers()
-      const tll = targetLngLat || (targetId != null ? lonlat(targetId) : null)
-      if (tll) {
-        // full "City, State, Country" (or the coord label for a raw geo click)
-        const lbl = `query: ${targetId != null ? (mediaUrls[targetId] || queryLabel) : queryLabel}`
-        targetMarker = makeMarkerAt(tll, 'target', '#FFFFFF', lbl)
+      // a typed/clicked point needs no label (its coordinates are in the search box), and a
+      // search from your location already has the blue dot
+      if (trace.queryLL && !fromMe) {
+        const lbl = targetId != null ? esc(cityName(targetId).split(',')[0]) : ''
+        targetMarker = makeMarkerAt(trace.queryLL, 'target', 'var(--query)', lbl)
       }
-      progress = 0; playing = true; lastTs = null; playBtn.textContent = '⏸ Pause'
-      renderTopkPanel(); renderFrame(); startLoop()
+      progress = 0; playing = true; lastTs = null; lastPanelIdx = -2; setPlayIcon()
+      updatePadding()
+      if (followPath) startCamBlend(900); else camBlend = null
+      $('#locate-btn').classList.toggle('on', fromMe); fromMe = false
+      setLoading(null)
+      prevTopIds = new Set(); renderFrame(); startLoop()
+      updatePadding()
     }
     const runByTargetId = async (id) => {
       lastRun = { type: 'id', id }
       const target = await feder.federIndex.getVectorById(id)
       const rec = await feder.federIndex.getSearchRecords(target, { k: TOP_K + 1, ef: Math.max(16, TOP_K) })
-      startTrace(rec, id, mediaUrls[id] || `#${id}`)
+      startTrace(rec, id, cityName(id).split(',')[0])
       // reflect the resolved full location in the query box
-      const qi = document.querySelector('#query-input'); if (qi) qi.value = mediaUrls[id] || ''
-      setStatus(`[${sourceKind()}] Search from "${mediaUrls[id]}" (${rec.searchRecords.length} levels).`)
+      const qi = $('#query-input'); if (qi) qi.value = mediaUrls[id] || ''
     }
     const runByVector = async (vector, label, targetLL = null) => {
       lastRun = { type: 'vector', vector, label, targetLL }
       const rec = await feder.federIndex.getSearchRecords(vector, { k: TOP_K + 1, ef: Math.max(16, TOP_K) })
       startTrace(rec, null, label, targetLL)
-      setStatus(`Search for "${label}".`)
     }
     // GeoCLIP: encode an arbitrary coordinate via the server (/encode) and search
     // it in GeoCLIP space (no snapping). Falls back to nearest city if unavailable.
     const runByGeoclipCoord = async (lat, lon) => {
-      const url = document.querySelector('#embed-url').value.trim()
+      const url = $('#embed-url').value.trim()
       try {
         const d = await (await fetch(`${url}/encode`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lat, lon }) })).json()
         if (!d.ok) throw new Error(d.error || 'encode failed')
         await runByVector(d.vector, `(${lat.toFixed(3)}, ${lon.toFixed(3)})`, [lon, lat])
         lastRun = { type: 'geocoord', lat, lon }
-        const qi = document.querySelector('#query-input'); if (qi) qi.value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`
-        setStatus(`[geoclip] GeoCLIP @ (${lat.toFixed(3)}, ${lon.toFixed(3)}).`)
+        const qi = $('#query-input'); if (qi) qi.value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`
       } catch (e) {
         const hit = nearestCityId(lat, lon)
-        if (hit) { setStatus(`GeoCLIP encode unavailable (${e.message}) — snapped to ${mediaUrls[hit.id]}.`, true); await runByTargetId(hit.id) }
+        if (hit) { setStatus(`GeoCLIP encode unavailable (${e.message}), so it searched from ${cityName(hit.id)}.`, true); await runByTargetId(hit.id) }
         else setStatus(`GeoCLIP encode failed: ${e.message}`, true)
       }
     }
@@ -589,22 +1246,22 @@
     const runByLatLon = async (lat, lon) => {
       lastRun = { type: 'latlon', lat, lon }
       const rec = await feder.federIndex.getSearchRecords(latLonToXyz(lat, lon), { k: TOP_K + 1, ef: Math.max(16, TOP_K) })
-      startTrace(rec, null, `(${lat.toFixed(3)}, ${lon.toFixed(3)})`, [lon, lat])
-      const qi = document.querySelector('#query-input'); if (qi) qi.value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`
-      setStatus(`[${sourceKind()}] Search from (${lat.toFixed(3)}, ${lon.toFixed(3)}) (${rec.searchRecords.length} levels).`)
+      startTrace(rec, null, `${lat.toFixed(2)}, ${lon.toFixed(2)}`, [lon, lat])
+      const qi = $('#query-input'); if (qi) qi.value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`
     }
     const runQuery = async () => {
-      const q = document.querySelector('#query-input').value.trim()
-      if (!q) return
+      const q = $('#query-input').value.trim()
+      if (!q || !feder) return
+      setStatus('')
       if (sourceKind() === 'geo') {
         const ll = parseLatLon(q)
         if (ll) { await runByLatLon(ll[1], ll[0]); return }
-        const cid = wordToId[q.toLowerCase()]
+        const cid = findCity(q)
         if (cid != null) { await runByTargetId(cid); return }
-        setStatus('Geographic source: enter "lat, lon", pick an indexed city, or click the map.', true)
+        setStatus(`No city called "${q}" in this dataset. Pick one from the list, type "lat, lon", or click the globe.`, true)
         return
       }
-      const id = wordToId[q.toLowerCase()]
+      const id = findCity(q)
       if (id != null) { await runByTargetId(id); return }  // works for embed/geoclip/random (stored vector)
       if (sourceKind() === 'geoclip') {
         const ll = parseLatLon(q)
@@ -616,12 +1273,12 @@
         const ll = parseLatLon(q)
         if (ll) { await runByLatLon(ll[1], ll[0]); return }
         // free text -> the trained model predicts its coordinates
-        const url0 = document.querySelector('#embed-url').value.trim()
+        const url0 = $('#embed-url').value.trim()
         try {
           setStatus(`Predicting coords for "${q}"…`)
           const d = await (await fetch(`${url0}/geo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: q }) })).json()
           if (!d.ok) throw new Error(d.error || 'geo predict failed')
-          setStatus(`model says (${d.lat.toFixed(2)}, ${d.lon.toFixed(2)}) — searching…`)
+          setStatus(`Model says (${d.lat.toFixed(2)}, ${d.lon.toFixed(2)}).`)
           await runByLatLon(d.lat, d.lon)
         } catch (err) { setStatus(`Learned source: embed server /geo unavailable (${err.message})`, true) }
         return
@@ -630,40 +1287,64 @@
         setStatus('Random source: pick an indexed city or click the map.', true)
         return
       }
-      // embedding source: free text via the embed server
-      const url = document.querySelector('#embed-url').value.trim()
+      // embedding source: free text needs the embed server (dev only)
+      if (!DEV) { setStatus(`No city called "${q}" in this dataset. Pick one from the list, or click the globe.`, true); return }
+      const url = $('#embed-url').value.trim()
       try {
         setStatus(`Embedding "${q}"…`)
         const resp = await fetch(`${url}/embed`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: q }) })
         const data = await resp.json()
         if (!data.ok) throw new Error(data.error || 'embed failed')
-        await runByVector(data.embeddings[0], q + ' (free text)')
+        setStatus('')
+        await runByVector(data.embeddings[0], `"${q}"`)
       } catch (err) { setStatus(`Not an indexed city and embed server unavailable: ${err.message}`, true) }
     }
     const applySourceUi = () => {
       const k = sourceKind()
-      document.querySelector('#query-input').placeholder =
-        k === 'geo' ? 'lat, lon  ·  or city  ·  or click the map'
-        : k === 'geoclip' ? 'lat, lon  ·  or city  ·  or click the map'
-        : k === 'learned' ? 'lat, lon  ·  city  ·  free text → model coords  ·  or click'
-        : k === 'random' ? 'city  ·  or click the map (snaps to nearest city)'
-        : 'city / free text  ·  or click the map (snaps to nearest city)'
-      // click works in every mode now (geo = exact coord; others = nearest city)
+      $('#query-input').placeholder =
+        k === 'geo' ? 'city name, or lat, lon'
+        : k === 'geoclip' ? 'city name, or lat, lon'
+        : k === 'learned' ? 'city, lat, lon, or free text'
+        : k === 'random' ? 'city name'
+        : DEV ? 'city name, or free text' : 'city name'
       map.getCanvas().style.cursor = 'crosshair'
     }
-    sourceSelect.addEventListener('change', () => { applySourceUi(); loadIndex(activeIndexFile()) })
-    datasetSelect.addEventListener('change', () => loadDataset(datasetSelect.value))
+    // phones show short option labels ("Geographic", "10k cities"); the full text comes back on wide screens
+    const shortLabel = (t) => t.replace(/\s*\(.*\)\s*$/, '').replace(/ world/, '').replace(/^Name e/, 'E')
+    const applyOptionLabels = () => {
+      for (const o of document.querySelectorAll('#dataset-select option, #source-select option')) {
+        o.dataset.full ??= o.textContent
+        o.textContent = isMobile() ? shortLabel(o.dataset.full) : o.dataset.full
+      }
+    }
+    applyOptionLabels()
+    window.matchMedia('(max-width: 760px)').addEventListener('change', applyOptionLabels)
+    // a source the dataset lacks (e.g. embeddings on the 10k demo) switches to a dataset that has it
+    const datasetWith = (src) => [...datasetSelect.options].map(o => o.value).find(v => DATASETS[v]?.[src])
+    sourceSelect.addEventListener('change', async () => {
+      applySourceUi()
+      if (!activeIndexFile()) {
+        const alt = datasetWith(sourceKind())
+        if (alt) { datasetSelect.value = alt; await loadDataset(alt); setStatus(`Switched to ${DATASETS[alt].label}, the dataset with ${SOURCE_NAMES[sourceKind()]} vectors.`); return }
+      }
+      loadIndex(activeIndexFile())
+    })
+    datasetSelect.addEventListener('change', () => {
+      if (!activeDataset()[sourceKind()]) { sourceSelect.value = 'geo'; applySourceUi() }
+      loadDataset(datasetSelect.value)
+    })
 
-    // Collapsible results panel (mobile): collapsed by default with an expand hint.
-    const panel = document.querySelector('#panel')
-    const panelToggle = document.querySelector('#panel-toggle')
-    const isMobile = () => window.matchMedia('(max-width: 760px)').matches
+    // Collapsible results sheet (phones): collapsed by default, one-line summary in the handle.
+    const panel = $('#panel'), panelToggle = $('#panel-toggle')
     const setPanelCollapsed = (c) => {
       panel.classList.toggle('collapsed', c)
-      panelToggle.textContent = c ? '▴  Results & traversal — tap to expand' : '▾  tap to hide'
+      panelToggle.querySelector('.chev').textContent = c ? '▴' : '▾'
+      requestAnimationFrame(updatePadding)
     }
     panelToggle.addEventListener('click', () => setPanelCollapsed(!panel.classList.contains('collapsed')))
-    setPanelCollapsed(isMobile())  // collapsed on phones, open on desktop
+    setPanelCollapsed(isMobile())
+    window.matchMedia('(max-width: 760px)').addEventListener('change', (m) => setPanelCollapsed(m.matches))
+    window.addEventListener('resize', () => requestAnimationFrame(updatePadding))
 
     // Nearest indexed city to a (lat,lon) by great-circle distance.
     const nearestCityId = (lat, lon) => {
@@ -684,74 +1365,191 @@
     //                     (those spaces can't embed an arbitrary coordinate).
     map.on('click', (e) => {
       if (!feder) return
+      setStatus('')
       const { lat, lng } = e.lngLat
       if (sourceKind() === 'geo' || sourceKind() === 'learned') { runByLatLon(lat, lng); return }
       if (sourceKind() === 'geoclip') { runByGeoclipCoord(lat, lng); return }
       const hit = nearestCityId(lat, lng)
       if (!hit) { setStatus('No indexed city near that point.', true); return }
-      setStatus(`Nearest city ${Math.round(hit.km)} km away — querying "${mediaUrls[hit.id]}"…`)
       runByTargetId(hit.id)
     })
 
-    document.querySelector('#run-btn').addEventListener('click', runQuery)
-    document.querySelector('#query-input').addEventListener('keydown', e => { if (e.key === 'Enter') runQuery() })
-    document.querySelector('#random-btn').addEventListener('click', () => runByTargetId(Math.floor(Math.random() * mediaUrls.length)))
-    document.querySelector('#embed-connect-btn').addEventListener('click', async () => {
-      const url = document.querySelector('#embed-url').value.trim()
+    $('#run-btn').addEventListener('click', runQuery)
+    $('#query-input').addEventListener('keydown', e => { if (e.key === 'Enter') runQuery() })
+    $('#query-input').addEventListener('focus', e => e.target.select())
+    $('#random-btn').addEventListener('click', () => { if (feder) { setStatus(''); runByTargetId(Math.floor(Math.random() * mediaUrls.length)) } })
+    // "my location": blue dot where you are, then search from there (geo) or from your nearest city
+    const locateBtn = $('#locate-btn')
+    let meMarker = null
+    const locateErr = (msg) => {
+      locateBtn.classList.remove('busy'); locateBtn.classList.add('err'); setStatus(msg, true)
+      setTimeout(() => locateBtn.classList.remove('err'), 2500)
+    }
+    locateBtn.addEventListener('click', () => {
+      if (!feder || locateBtn.classList.contains('busy')) return
+      if (!navigator.geolocation) return locateErr('Your browser does not share location.')
+      locateBtn.classList.remove('err'); locateBtn.classList.add('busy')
+      setStatus('Waiting for your location…')
+      navigator.geolocation.getCurrentPosition(
+        (pos) => { const { latitude, longitude } = pos.coords
+          locateBtn.classList.remove('busy'); setStatus('')
+          if (!meMarker) { const el = document.createElement('div'); el.className = 'me-dot'; meMarker = new maplibregl.Marker({ element: el }) }
+          meMarker.setLngLat([longitude, latitude]).addTo(map)
+          followPath = true; $('#follow-path').checked = true
+          fromMe = true
+          if (sourceKind() === 'geo' || sourceKind() === 'learned') runByLatLon(latitude, longitude)
+          else { const hit = nearestCityId(latitude, longitude); if (hit) runByTargetId(hit.id) } },
+        (err) => locateErr(err.code === 1
+          ? 'Location is blocked. Allow it for this site in your browser, then try again.'
+          : `Couldn't get your location: ${err.message}`),
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 })
+    })
+    $('#embed-connect-btn').addEventListener('click', async () => {
+      const url = $('#embed-url').value.trim()
       try { const d = await (await fetch(`${url}/health`)).json(); setStatus(d.ok ? `Embed server connected (${d.model}).` : 'Embed server error.', !d.ok) }
       catch { setStatus('Embed server not reachable.', true) }
     })
-    document.querySelector('#proj-btn').addEventListener('click', () => {
+    // ---- light / dark theme --------------------------------------------------
+    const applyMapTheme = () => {
+      const t = theme(), set = (id, k, v) => { if (map.getLayer(id)) map.setPaintProperty(id, k, v) }
+      set('bg', 'background-color', t.ocean); set('country-fill', 'fill-color', t.land); set('country-line', 'line-color', t.border)
+      set('all-cities', 'circle-color', t.city); set('all-cities', 'circle-opacity', t.cityOp)
+      set('hub-links', 'line-color', levelExpr()); set('hubs', 'circle-color', levelExpr()); set('hubs', 'circle-stroke-color', t.stroke)
+      set('visited', 'circle-color', t.visited); set('compare-edge', 'line-color', t.check)
+      set('compare-glow', 'circle-color', t.check); set('compare-core', 'circle-color', t.check); set('head', 'circle-stroke-color', t.stroke)
+      if (trace) { lastPanelIdx = -2; renderFrame() }   // path colours and the layer table
+    }
+    const syncThemeBtn = () => {
+      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
+      $('#theme-btn').setAttribute('aria-label', `Switch to ${next} theme`); $('#theme-btn').title = `Switch to ${next} theme`
+    }
+    $('#theme-btn').addEventListener('click', () => {
+      const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
+      document.documentElement.dataset.theme = t
+      try { localStorage.setItem('hnsw-theme', t) } catch (e) {}
+      syncThemeBtn(); applyMapTheme()
+    })
+    syncThemeBtn()
+    $('#proj-btn').addEventListener('click', () => {
       isGlobe = !isGlobe
       map.setProjection({ type: isGlobe ? 'globe' : 'mercator' })
-      document.querySelector('#proj-btn').textContent = isGlobe ? '🗺 Flat (2D)' : '🌐 Globe (3D)'
+      $('#proj-btn').textContent = isGlobe ? 'Flat map' : 'Globe'
     })
-    document.querySelector('#reset-view-btn').addEventListener('click', () =>
-      map.flyTo({ center: [10, 25], zoom: 1.4, duration: 600 }))
-    document.querySelector('#all-cities-toggle').addEventListener('change', (e) => {
-      if (map.getLayer('all-cities')) map.setLayoutProperty('all-cities', 'visibility', e.target.checked ? 'visible' : 'none')
+    $('#reset-view-btn').addEventListener('click', () => {
+      followPath = false; $('#follow-path').checked = false
+      map.flyTo({ ...HOME(), duration: 600 })
     })
+    $('#links-toggle').addEventListener('change', (e) => {
+      if (map.getLayer('hub-links')) map.setLayoutProperty('hub-links', 'visibility', e.target.checked ? 'visible' : 'none')
+    })
+    $('#follow-path').addEventListener('change', (e) => {
+      followPath = e.target.checked
+      if (!followPath || !trace) { camBlend = null; return }
+      if (playing) { startCamBlend(700); startLoop() }
+      else if (progress >= 1) frameResults()
+      else map.easeTo({ ...camPose(scheduleEventIdx(progress)), duration: 700 })
+    })
+    // dragging the map yourself turns follow off, so the camera stops fighting you
+    map.on('dragstart', (e) => { if (e.originalEvent && followPath && playing) { followPath = false; $('#follow-path').checked = false } })
+
+    const help = $('#help')
+    let resumeAfterHelp = false
+    $('#help-btn').addEventListener('click', () => { resumeAfterHelp = playing; if (playing) pause(); help.showModal() })
+    help.addEventListener('close', () => { if (resumeAfterHelp) togglePlay() })
+    $('#help-close').addEventListener('click', () => help.close())
+    $('#help-x').addEventListener('click', () => help.close())
+    help.addEventListener('click', (e) => { if (e.target === help) help.close() })
 
     // ---- boot --------------------------------------------------------------
     map.on('load', async () => {
       map.setProjection({ type: 'globe' })
+      updatePadding()
 
       // world borders from local topojson
       const topo = await fetch('./vendor/countries-110m.json').then(r => r.json())
       const land = topojson.feature(topo, topo.objects.countries)
+      // Fiji, Chukotka and Antarctica cross the 180° line, and their outlines jump from +180 to
+      // -180. Drawn as-is, each jump becomes an edge the long way round the planet: Fiji turns
+      // into a land-coloured strip around the globe at 16°S. Unwrap every ring so neighbouring
+      // corners are never more than 180° apart.
+      // Antarctica goes all the way round the pole, so its unwrapped ring ends 360° from where it
+      // started: close it through the pole instead of cutting back across the continent.
+      const borderLines = []   // coastlines and borders only, without the edge through the pole
+      const unwrap = (ring) => {
+        for (let i = 1; i < ring.length; i++) {
+          while (ring[i][0] - ring[i - 1][0] > 180) ring[i][0] -= 360
+          while (ring[i][0] - ring[i - 1][0] < -180) ring[i][0] += 360
+        }
+        const first = ring[0], last = ring[ring.length - 1]
+        borderLines.push(ring.map((c) => c.slice()))
+        if (Math.abs(last[0] - first[0]) > 180) {
+          const pole = first[1] < 0 ? -90 : 90
+          ring.push([last[0], pole], [first[0], pole], [first[0], first[1]])
+        }
+      }
+      land.features.forEach((f) => {
+        const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates
+        polys.forEach((p) => p.forEach(unwrap))
+      })
       map.addSource('countries', { type: 'geojson', data: land })
-      map.addLayer({ id: 'country-fill', type: 'fill', source: 'countries', paint: { 'fill-color': '#0e1830', 'fill-opacity': 1 } })
-      map.addLayer({ id: 'country-line', type: 'line', source: 'countries', paint: { 'line-color': '#243a63', 'line-width': 0.5 } })
+      map.addLayer({ id: 'country-fill', type: 'fill', source: 'countries', paint: { 'fill-color': theme().land, 'fill-opacity': 1 } })
+      map.addSource('borders', { type: 'geojson', data: { type: 'Feature', properties: {},
+        geometry: { type: 'MultiLineString', coordinates: borderLines } } })
+      map.addLayer({ id: 'country-line', type: 'line', source: 'borders', paint: { 'line-color': theme().border, 'line-width': 0.6 } })
 
       // dataset backdrop (all cities) — populated with levels in loadIndex
       map.addSource('all-cities', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'all-cities', type: 'circle', source: 'all-cities',
-        paint: { 'circle-radius': 1.4, 'circle-color': '#33507f', 'circle-opacity': 0.5 } })
+        paint: { 'circle-radius': 1.4, 'circle-color': theme().city, 'circle-opacity': theme().cityOp } })
 
-      // upper-level hubs (L2/L3) — always shown, colored by level (matches arcs)
+      // small-world links between >=L1 nodes (toggle) — the navigable graph at upper layers
+      map.addSource('hub-links', { type: 'geojson', data: fc([]) })
+      map.addLayer({ id: 'hub-links', type: 'line', source: 'hub-links',
+        layout: { visibility: 'none' },
+        paint: { 'line-color': levelExpr(),
+          'line-width': ['match', ['get', 'level'], 1, 0.5, 3, 1.2, 0.9],
+          'line-opacity': ['match', ['get', 'level'], 1, 0.22, 0.45] } })
+
+      // upper-level hubs — always shown, colored by their top layer (same colors as the path)
+      const byLevel = (vals, fallback) => ['match', ['get', 'level'], ...vals.flatMap((v, i) => [i + 1, v]), fallback]
       map.addSource('hubs', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'hubs', type: 'circle', source: 'hubs',
         layout: { 'circle-sort-key': ['get', 'level'] },
         paint: {
-          'circle-radius': ['match', ['get', 'level'], 3, 6, /* L2 */ 4],
-          'circle-color': ['match', ['get', 'level'], 3, '#52B788', /* L2 */ '#9D4EDD'],
-          'circle-opacity': 0.95,
-          'circle-stroke-color': '#05070f', 'circle-stroke-width': 1,
+          'circle-radius': byLevel([2.4, 4, 6, 7], 7),
+          'circle-color': levelExpr(),
+          'circle-opacity': byLevel([0.6], 0.95),
+          'circle-stroke-color': theme().stroke, 'circle-stroke-width': byLevel([0.5], 1),
         } })
 
       // traversal layers
       map.addSource('visited', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'visited', type: 'circle', source: 'visited',
-        paint: { 'circle-radius': 2.2, 'circle-color': '#A7B0C0', 'circle-opacity': 0.75 } })
+        paint: { 'circle-radius': 2.2, 'circle-color': theme().visited, 'circle-opacity': 0.9 } })
+      // intermediate comparisons: the neighbors most recently evaluated against the
+      // query glow (halo + core, fading over a trailing window); an edge links the
+      // current node to the neighbor being checked.
+      map.addSource('compare-edge', { type: 'geojson', data: fc([]) })
+      map.addLayer({ id: 'compare-edge', type: 'line', source: 'compare-edge',
+        paint: { 'line-color': theme().check, 'line-width': 1, 'line-opacity': 0.5 } })
+      map.addSource('compare-glow', { type: 'geojson', data: fc([]) })
+      map.addLayer({ id: 'compare-glow', type: 'circle', source: 'compare-glow',
+        paint: { 'circle-radius': ['+', 4, ['*', 11, ['get', 'g']]], 'circle-color': theme().check,
+          'circle-opacity': ['*', 0.5, ['get', 'g']], 'circle-blur': 1 } })
+      map.addLayer({ id: 'compare-core', type: 'circle', source: 'compare-glow',
+        paint: { 'circle-radius': ['+', 1.8, ['*', 2.6, ['get', 'g']]], 'circle-color': theme().check,
+          'circle-opacity': ['+', 0.4, ['*', 0.6, ['get', 'g']]] } })
       map.addSource('arcs', { type: 'geojson', data: fc([]) })
+      // dashed + thin: this is the reconstructed "best-so-far" trace (when best improved),
+      // NOT a literal graph-edge traversal — the beam can find the next best off any frontier node.
       map.addLayer({ id: 'arcs', type: 'line', source: 'arcs',
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': ['get', 'color'], 'line-width': 2, 'line-opacity': 0.85 } })
+        layout: { 'line-cap': 'butt', 'line-join': 'round' },
+        paint: { 'line-color': ['get', 'color'], 'line-width': 1.6, 'line-opacity': 0.8, 'line-dasharray': [2, 2.5] } })
       map.addSource('head', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'head', type: 'circle', source: 'head',
-        paint: { 'circle-radius': 4.5, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#05070f', 'circle-stroke-width': 1 } })
+        paint: { 'circle-radius': 5, 'circle-color': ['get', 'color'], 'circle-stroke-color': theme().stroke, 'circle-stroke-width': 1.2 } })
 
-      // hover tooltip: city label + its top HNSW level (in the active index)
+      // hover tooltip: city label + the layers it sits on (in the active index)
       const hoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'hov-popup' })
       map.on('mousemove', (e) => {
         const feats = map.queryRenderedFeatures(e.point, { layers: ['head', 'hubs', 'visited', 'all-cities'] })
@@ -763,9 +1561,12 @@
         const f = feats[0], id = f.properties.id, lvl = f.properties.level
         map.getCanvas().style.cursor = 'pointer'
         hoverPopup.setLngLat(e.lngLat)
-          .setHTML(`<b>${mediaUrls[id] || '#' + id}</b><br>top level: <span class="lvl">L${lvl}</span>`)
+          .setHTML(`<b>${esc(cityName(id))}</b><br>` + (lvl >= 1
+            ? `on layers 0 to <span class="lvl" style="color:${levelColor(lvl)}">${lvl}</span>`
+            : `on layer 0 only`))
           .addTo(map)
       })
+      map.on('mouseout', () => hoverPopup.remove())
 
       // load the default dataset + its active index, then run a query
       applySourceUi()
