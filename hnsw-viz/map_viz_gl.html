@@ -176,6 +176,13 @@
     /* light theme: the query is a white pin with a dark outline, not a dark blob */
     :root[data-theme="light"] .city-marker.target .dot { border: 2.5px solid #14213d; box-shadow: 0 1px 4px rgba(20, 30, 50, .4); }
     :root[data-theme="light"] #legend .k.ring { box-shadow: 0 0 0 2px #14213d; }
+    #filter-note { margin: 10px 0 0; padding: 0 0 0 10px; border-left: 3px solid var(--city-off); font-size: 12.5px; line-height: 1.45; }
+    @media (min-width: 761px) { #filter-select { width: 170px; flex: none; } }
+    #filter-note b { color: var(--strong); }
+    #filter-wrap[hidden], #plan-wrap[hidden] { display: none; }
+    @media (min-width: 761px) { #plan-select { width: 130px; flex: none; } }
+    :root { --city-off: #3a4458; }
+    :root[data-theme="light"] { --city-off: #c9ced6; }
     #legend .k.glow { background: var(--check); box-shadow: 0 0 6px 2px color-mix(in srgb, var(--check) 55%, transparent); width: 7px; height: 7px; }
     #legend .dash { display: inline-block; width: 16px; margin-right: 6px; vertical-align: 3px; border-top: 2px dashed var(--dash); }
 
@@ -232,6 +239,8 @@
       .group.query { flex: 1 1 100%; }
       .group.opts { flex: 1 1 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
       .sel { min-width: 0; }
+      #filter-wrap { grid-column: 1 / -2; }
+      #plan-wrap { grid-column: -2 / -1; }
       .sel .lab { display: none; }
       .sel select { width: 100%; min-width: 0; font-size: 12px; padding: 6px 4px; }
       .btn { padding: 6px 9px; }
@@ -345,6 +354,15 @@
           <option value="learned">Learned (trained geo model)</option>
         </select>
         </label>
+        <label class="sel" id="filter-wrap"><span class="lab">Filter</span>
+          <select id="filter-select" aria-label="Country filter"><option value="">No filter</option></select>
+        </label>
+        <label class="sel" id="plan-wrap" hidden><span class="lab">Search</span>
+          <select id="plan-select" aria-label="How to search the filtered cities">
+          <option value="graph" selected>Graph search</option>
+          <option value="scan">Full scan</option>
+        </select>
+        </label>
       </div>
       <div class="group dev-only">
         <label class="sel">Embed server <input id="embed-url" type="text" /></label>
@@ -385,6 +403,7 @@
             <ol id="layers"></ol>
             <p id="narration"></p>
             <p id="narration-sub"></p>
+            <p id="filter-note" hidden></p>
           </section>
           <section class="sec">
             <div class="sec-h"><span>Top 10</span><span id="topk-ctx" class="muted"></span></div>
@@ -397,6 +416,7 @@
               <span><span class="k glow"></span>distance check</span>
               <span><span class="k" style="background:var(--hot)"></span>top-10 result</span>
               <span><span class="dash"></span>best so far</span>
+              <span id="legend-off" hidden><span class="k" style="background:var(--city-off)"></span>filtered out</span>
             </div>
           </section>
         </div>
@@ -408,6 +428,7 @@
     <button class="x" type="button" id="help-x" aria-label="Close">×</button>
     <h2>How to read this</h2>
     <p>Each city is a vector. With <b>Geographic</b> vectors, a city's vector is its position on the globe, so cities near each other on the map are near each other in vector space. With <b>Embedding</b> vectors, it's the mxbai embedding of the city's name, so nearest neighbours can sit on another continent.</p>
+    <p><b>Filter</b> keeps only the cities of one country, like a payload filter in Qdrant. The search may step only on cities that pass, so it runs on a graph that Qdrant built with extra links between cities of the same country. Without those links, a search could get stuck behind cities it isn't allowed to visit. <b>Search</b> switches between that graph search and a full scan, which checks every city in the country. Qdrant picks the scan for small filters and the graph for big ones.</p>
     <p>HNSW stacks graphs in layers. Layer 0 links every city to its nearest neighbours. Each layer above keeps only a few cities<span id="help-layers"></span>.</p>
     <p>A search enters on the top layer and walks greedily, always moving to the neighbour closest to the query. When no neighbour is closer, it drops a layer and keeps walking on the denser graph. So the hops start long and get shorter.</p>
     <p>Glowing white dots are distance checks. The dashed line joins each new best match in order. Turn on <b>Layer links</b> to see the real graph edges on layer 1 and up.</p>
@@ -512,15 +533,86 @@
     // node id -> top HNSW level for the active index (set on each index load).
     let nodeLevels = null, layerSizes = []
     const topLevelOf = (id) => (nodeLevels ? (nodeLevels[`${id}`] ?? 0) : 0)
+
+    // ---- country filter -----------------------------------------------------
+    // A filtered search runs on the graph Qdrant built for these same 10k cities
+    // (qdrant_filtered_graph.json, payload_m = 16), replayed by qdrant_filtered_search.js,
+    // which matches Qdrant's own results (check_qdrant_filtered_parity.mjs).
+    let qGraph = null, qSearch = null, qVectors = null, filterCountry = '', federLevels = null
+    // 'graph': Qdrant's filtered HNSW search. 'scan': check every city that passes, one by one,
+    // which is what Qdrant does when the filter matches fewer points than full_scan_threshold.
+    let filterPlan = 'graph'
+    const countryOf = (id) => { const n = mediaUrls[id] || ''; return n.slice(n.lastIndexOf(', ') + 2) }
+    const filterAvailable = () => datasetSelect.value === 'demo10000' && sourceKind() === 'geo'
+    const filterOn = () => !!filterCountry && !!qGraph && filterAvailable()
+    const passes = (id) => !filterOn() || countryOf(id) === filterCountry
+    const loadQdrantGraph = async () => {
+      if (qGraph) return
+      setStatus('Loading the graph Qdrant built…')
+      const [g, mod] = await Promise.all([
+        fetch('./qdrant_filtered_graph.json').then(r => r.json()),
+        import(`./qdrant_filtered_search.js?ts=${Date.now()}`)])
+      qGraph = g; qSearch = mod.searchQdrantFiltered
+      setStatus('')
+    }
+    const qdrantLevels = () => { const o = {}; qGraph.levels.forEach((ls, i) => { o[i] = Math.max(0, ls.length - 1) }); return o }
+    // Qdrant replay -> the {searchRecords, topkResults} shape feder returns: one list per
+    // layer, top layer first, each starting with [node, node, d]; d is squared length.
+    const qdrantRecords = (query, selfId) => {
+      if (!qVectors || qVectors.length !== geoCoords.length)
+        qVectors = geoCoords.map(g => latLonToXyz(g.lat, g.lon).map(Math.fround))
+      const countries = mediaUrls.map((_, i) => countryOf(i))
+      const q = query.map(Math.fround)
+      const r = qSearch({ graph: qGraph, vectors: qVectors, countries, query: q, country: filterCountry, top: TOP_K + 1 })
+      const sq = (id) => { const v = qVectors[id]; return (v[0] - q[0]) ** 2 + (v[1] - q[1]) ** 2 + (v[2] - q[2]) ** 2 }
+      const top = r.events.length ? r.events[0].level : 0
+      const recs = Array.from({ length: top + 1 }, () => [])
+      let cur = null, seed0 = null
+      for (const e of r.events) {
+        const list = recs[top - e.level]
+        if (e.kind === 'entry') { cur = e.target; list.push([cur, cur, -e.score]); continue }
+        if (e.kind === 'seed') {
+          if (seed0 == null) { seed0 = e.target; cur = e.target; list.push([seed0, seed0, -e.score]) }
+          else list.push([seed0, e.target, -e.score])
+          continue
+        }
+        if (!list.length) list.push([cur, cur, sq(cur)])      // entering a lower layer
+        list.push([e.source, e.target, -e.score])
+        if (e.moved) cur = e.target
+      }
+      for (let i = 1; i < recs.length; i++) if (!recs[i].length && cur != null) recs[i].push([cur, cur, sq(cur)])
+      // how far down an unfiltered ranking the first city that passes sits
+      const order = qVectors.map((_, i) => i).filter(i => i !== selfId).sort((a, b) => sq(a) - sq(b))
+      const firstAt = order.findIndex(i => countries[i] === filterCountry)
+      const filterInfo = { country: filterCountry, count: r.filteredCount, firstId: order[firstAt], firstRank: firstAt + 1,
+        payloadChecks: r.events.filter(e => e.kind === 'payload-edge').length,
+        graphChecks: recs.reduce((n, l) => n + l.filter(([a, b]) => a !== b).length, 0),   // same count as the Checks column
+        scan: filterPlan === 'scan' }
+      if (filterPlan === 'scan') {
+        // full scan: every city that passes, in id order (Qdrant walks the filtered ids in
+        // order), no graph and no layers. Source '' means "no link drawn" for each check.
+        const ids = qVectors.map((_, i) => i).filter(i => countries[i] === filterCountry)
+        const list = ids.map((id, k) => (k === 0 ? [id, id, sq(id)] : ['', id, sq(id)]))
+        const top = ids.slice().sort((a, b) => sq(a) - sq(b)).slice(0, TOP_K + 1)
+        return { searchRecords: [list], topkResults: top.map(id => ({ id, dis: sq(id) })), filterInfo }
+      }
+      return { searchRecords: recs, topkResults: r.results.map(p => ({ id: p.id, dis: -p.score })), filterInfo }
+    }
+    const searchRecs = (vector, selfId = null) => filterOn()
+      ? qdrantRecords(Array.from(vector), selfId)
+      : feder.federIndex.getSearchRecords(vector, { k: TOP_K + 1, ef: Math.max(16, TOP_K) })
     // GeoJSON point for a city carrying id + top level (for hover lookups).
     const cityFeature = (id) => ({ type: 'Feature',
       geometry: { type: 'Point', coordinates: lonlat(id) },
-      properties: { id, level: topLevelOf(id) } })
+      properties: { id, level: topLevelOf(id), off: passes(id) ? 0 : 1 } })
 
     // the small-world links between upper-layer (>=L1) nodes: for each node, its neighbor
     // list at each level l>=1 (from the parsed hnswlib graph), colored by that level.
     const buildHubLinks = () => {
-      const idx = feder?.federIndex?.index, levels = idx && idx.linkLists_levels
+      const idx = feder?.federIndex?.index
+      const levels = filterOn()
+        ? qGraph.levels.map(ls => ls.slice(1).map(a => a.map(v => (v >= 0 ? v : -v - 1))))
+        : idx && idx.linkLists_levels
       if (!levels) return fc([])
       const seen = new Set(), feats = []
       for (let i = 0; i < levels.length; i++) {
@@ -755,6 +847,7 @@
       const cum = new Float64Array(total + 1)
       for (let e = 0; e < total; e++) cum[e + 1] = cum[e] + w[e]
       const W = cum[total] || 1
+      tr.W = W                                       // total timeline weight (1 per check, plus hop glides)
       for (let i = 0; i <= total; i++) cum[i] /= W
       return cum
     }
@@ -777,7 +870,7 @@
           : state === 'active' ? trace.levelPos[idx] : 0
         html += `<li class="${state}"><span class="sw" style="background:${levelColor(l)}"></span>` +
           `<span>Layer ${l}${l === top ? ' <span class="muted">(entry)</span>' : ''}</span>` +
-          `<span class="num">${fmtInt(layerSizes[l] ?? 0)}</span><span class="num">${fmtInt(checks)}</span></li>`
+          `<span class="num">${fmtInt(l === 0 && trace.filter ? trace.filter.count : layerSizes[l] ?? 0)}</span><span class="num">${fmtInt(checks)}</span></li>`
       }
       $('#layers').innerHTML = html
     }
@@ -786,11 +879,13 @@
       const L = e.level, prev = trace.events[i - 1]
       const fresh = !prev || prev.level !== L
       if (e.eventType === 'pop_candidate') {
+        if (i === 0 && trace.filter?.scan) return `Full scan: check all ${fmtInt(trace.filter.count)} cities in ${esc(trace.filter.country)} one by one, no graph. Start with <b>${shortName(e.targetId)}</b>.`
         if (i === 0) return `Enter layer ${L} at <b>${shortName(e.targetId)}</b>, the graph's entry point.`
         if (fresh) return `No neighbour is closer. Drop to layer ${L} and continue from <b>${shortName(e.targetId)}</b>.`
         return `Layer ${L}: look at the neighbours of <b>${shortName(e.targetId)}</b>.`
       }
       if (e.eventType === 'update_best') return `<b>${shortName(e.targetId)}</b> is the closest city so far. ${L >= 1 ? 'Move there.' : 'Keep it.'}`
+      if (trace.filter?.scan) return `Check <b>${shortName(e.targetId)}</b>, the next city in the list. Not closer.`
       return `Check <b>${shortName(e.targetId)}</b>, a neighbour of ${shortName(e.sourceId)}. Not closer.`
     }
     const narrateSub = (e) => {
@@ -809,7 +904,9 @@
       renderLayers(activeLevel, eventIdx, done)
       if (done) {
         narrationEl.innerHTML = `Found the top 10 with <b>${fmtInt(trace.checks)}</b> distance checks.`
-        narrationSub.textContent = `A full scan would check all ${fmtInt(cityCount)} cities.`
+        narrationSub.textContent = trace.filter
+          ? `A full scan would check all ${fmtInt(trace.filter.count)} cities in ${trace.filter.country}.`
+          : `A full scan would check all ${fmtInt(cityCount)} cities.`
         const first = trace.topk.find(t => t.rank === 1)
         sheetSummary.innerHTML = first
           ? `Done: <b>${fmtInt(trace.checks)}</b> checks. Nearest is ${shortName(first.id)}${kmFromQuery(first.id) != null ? ', ' + fmtKm(kmFromQuery(first.id)) : ''}`
@@ -837,6 +934,7 @@
       return { lastReached, flyK, flyFrac, pos }
     }
     window.__headAt = (x) => headState(x).pos     // used by follow_sim.js
+    window.__city = (id) => [cityName(id), lonlat(id)]   // debug hook (timing probes)
     window.__camPose = (x) => camPose(x)
     window.__advance = (p, dt) => advanceProgress(p, dt)
 
@@ -933,7 +1031,7 @@
     const exactTopIds = (ll, excludeId) => {
       const ex = excludeId != null ? String(excludeId) : null, all = []
       for (let i = 0; i < geoCoords.length; i++) {
-        const g = geoCoords[i]; if (!g || String(i) === ex) continue
+        const g = geoCoords[i]; if (!g || String(i) === ex || !passes(i)) continue
         all.push([haversineKm(ll, [g.lon, g.lat]), i])
       }
       all.sort((a, b) => a[0] - b[0])
@@ -972,9 +1070,11 @@
       if (sourceKind() === 'geo' && trace.queryLL) {
         const exact = new Set(exactTopIds(trace.queryLL, trace.targetId))
         const hits = shown.filter(t => exact.has(String(t.id))).length
-        recallEl.textContent = hits === TOP_K
-          ? `Same 10 cities as a full scan of all ${fmtInt(cityCount)}.`
-          : `${Math.round(100 * hits / TOP_K)}% of these match a full scan of all ${fmtInt(cityCount)} cities.`
+        const want = Math.min(TOP_K, exact.size), pool = trace.filter
+          ? `all ${fmtInt(trace.filter.count)} cities in ${trace.filter.country}` : `all ${fmtInt(cityCount)}`
+        recallEl.textContent = hits === want
+          ? `Same ${want === TOP_K ? '10 cities' : fmtInt(want) + (want === 1 ? ' city' : ' cities')} as a full scan of ${pool}.`
+          : `${Math.round(100 * hits / want)}% of these match a full scan of ${pool}${trace.filter ? '' : ' cities'}.`
       } else if (sourceKind() === 'embed') {
         recallEl.textContent = 'Nearest by name embedding, so the km column can jump around.'
       } else recallEl.textContent = ''
@@ -984,9 +1084,13 @@
     // advance the clock by dt real seconds: equal time per event at the chosen speed, but an
     // event with a minimum duration (a long hop, a layer drop) is never rushed
     // (a fast frame is split at event edges, so it can't skip half of a hop in one go)
+    // The pace is fixed per check, so a short search plays short: at 1x the timeline runs 12
+    // weight units a second (a check is 1 unit), which plays the unfiltered San Francisco search
+    // (118 units) in the same ~10 s as before, and a 36-check Australia-only search in ~3.7 s.
+    const UNITS_PER_SEC = 12, MIN_SECS = 2
     const advanceProgress = (p, dt) => {
       const total = trace.events.length, cum = trace.cum
-      const base = speedMul / Math.max(10, total / 10)    // timeline per second; 1x = 10 events/s
+      const base = speedMul / Math.max(MIN_SECS, (trace.W || total) / UNITS_PER_SEC)   // timeline per second
       for (let guard = 0; dt > 1e-6 && p < 1 && guard < 64; guard++) {
         const e = Math.min(total - 1, Math.floor(scheduleEventIdx(p))), ms = trace.minSecs[e]
         const rate = ms > 0 ? Math.min(base, (cum[e + 1] - cum[e]) / ms) : base
@@ -1065,6 +1169,55 @@
 
     // (Re)load an index file as the active search source, then replay the last
     // query against it (so switching Embedding<->Geographic shows the contrast).
+    // filtered-out cities fade to a third of their usual strength
+    const cityOpExpr = () => ['case', ['==', ['get', 'off'], 1], theme().cityOp * 0.3, theme().cityOp]
+    const filterSelect = $('#filter-select')
+    let filterListFor = null
+    const syncFilterUi = () => {
+      $('#filter-wrap').hidden = !filterAvailable()
+      if (filterAvailable() && filterListFor !== datasetSelect.value) {
+        const counts = new Map()
+        mediaUrls.forEach((_, i) => { const c = countryOf(i); counts.set(c, (counts.get(c) || 0) + 1) })
+        filterSelect.innerHTML = '<option value="">No filter</option>' + [...counts]
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .map(([c, n]) => `<option value="${esc(c)}">${esc(c)} only (${fmtInt(n)})</option>`).join('')
+        filterSelect.value = filterCountry
+        filterListFor = datasetSelect.value
+      }
+      $('#legend-off').hidden = !filterOn()
+      $('#plan-wrap').hidden = !filterOn()
+    }
+    const ordinal = (n) => { const r = n % 100, s = (r >= 11 && r <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'); return fmtInt(n) + s }
+    const renderFilterNote = () => {
+      const el = $('#filter-note'), f = trace?.filter
+      el.hidden = !f
+      if (!f) return
+      let h = `Only cities in <b>${esc(f.country)}</b> pass the filter, ${fmtInt(f.count)} of ${fmtInt(cityCount)}. The search never checks a grey city.`
+      if (f.firstRank > TOP_K) h += ` The closest one, ${shortName(f.firstId)}, is only the ${ordinal(f.firstRank)} closest city overall.` +
+        ` Searching first and filtering after would need the top ${fmtInt(f.firstRank)} to find even one.`
+      h += `<br>Graph search: ${fmtInt(f.graphChecks)} checks. Full scan: ${fmtInt(f.count)} checks.` +
+        ` Qdrant scans when a filter matches fewer points than its <code>full_scan_threshold</code>, and uses the graph above it.`
+      el.innerHTML = h
+    }
+    const rerunLast = async () => {
+      if (lastRun?.type === 'id') return runByTargetId(lastRun.id)
+      if (lastRun?.type === 'latlon') return runByLatLon(lastRun.lat, lastRun.lon)
+      if (trace?.queryLL) { const hit = nearestCityId(trace.queryLL[1], trace.queryLL[0]); if (hit) return runByTargetId(hit.id) }
+      return runByTargetId(Math.floor(Math.random() * mediaUrls.length))
+    }
+    $('#plan-select').addEventListener('change', async (ev) => {
+      filterPlan = ev.target.value
+      if (feder && filterOn()) await rerunLast()
+    })
+    filterSelect.addEventListener('change', async () => {
+      filterCountry = filterSelect.value
+      if (filterCountry) {
+        try { await loadQdrantGraph() } catch (err) { setStatus(`Couldn't load the Qdrant graph: ${err.message}`, true); filterCountry = ''; filterSelect.value = '' }
+      }
+      nodeLevels = filterOn() ? qdrantLevels() : federLevels
+      rebuildAllCities(); syncFilterUi()
+      if (feder) await rerunLast()
+    })
     const rebuildAllCities = () => {
       if (!map.getSource('all-cities')) return
       map.getSource('all-cities').setData(fc(
@@ -1143,7 +1296,9 @@
         if (blobUrl) URL.revokeObjectURL(blobUrl)
         hideDl()
       }
-      nodeLevels = await feder.federIndex.getHnswNodeLevels()
+      nodeLevels = federLevels = await feder.federIndex.getHnswNodeLevels()
+      syncFilterUi()
+      if (filterOn()) nodeLevels = qdrantLevels()
       window.__feder = feder   // debug: inspect graph structure
       rebuildAllCities()
       setStatus('')
@@ -1194,13 +1349,17 @@
       const topLevel = Math.max(0, (sr?.searchRecords?.length ?? 1) - 1)
       // per-layer distance checks (entering a node is not a new check)
       const levelChecks = new Array(topLevel + 1).fill(0), levelPos = new Array(events.length)
-      events.forEach((e, i) => { if (e.eventType !== 'pop_candidate') levelChecks[e.level]++; levelPos[i] = levelChecks[e.level] })
+      // (a full scan's first city is a real check too: nothing was entered before it)
+      events.forEach((e, i) => { if (e.eventType !== 'pop_candidate' || sr.filterInfo?.scan) levelChecks[e.level]++; levelPos[i] = levelChecks[e.level] })
       trace = { events, greedy: buildGreedyPath(sr, events), visited: buildVisitedOrder(events),
         targetId, targetLngLat, topk, queryLabel, topLevel, levelChecks, levelPos,
         checks: levelChecks.reduce((a, b) => a + b, 0),
         queryLL: targetLngLat || (targetId != null ? lonlat(targetId) : null) }
+      trace.filter = sr.filterInfo || null
+      renderFilterNote()
       trace.cum = buildTimeline(trace)
       window.__trace = trace   // debug hook (per-jump timing)
+      window.__runId = (id) => runByTargetId(id)   // debug hook (timing probes)
       clearCityMarkers()
       // a typed/clicked point needs no label (its coordinates are in the search box), and a
       // search from your location already has the blue dot
@@ -1219,7 +1378,7 @@
     const runByTargetId = async (id) => {
       lastRun = { type: 'id', id }
       const target = await feder.federIndex.getVectorById(id)
-      const rec = await feder.federIndex.getSearchRecords(target, { k: TOP_K + 1, ef: Math.max(16, TOP_K) })
+      const rec = await searchRecs(filterOn() ? latLonToXyz(geoCoords[id].lat, geoCoords[id].lon) : target, id)
       startTrace(rec, id, cityName(id).split(',')[0])
       // reflect the resolved full location in the query box
       const qi = $('#query-input'); if (qi) qi.value = mediaUrls[id] || ''
@@ -1249,7 +1408,7 @@
     // valid for the geographic source (lat/lon -> 3D unit-sphere vector).
     const runByLatLon = async (lat, lon) => {
       lastRun = { type: 'latlon', lat, lon }
-      const rec = await feder.federIndex.getSearchRecords(latLonToXyz(lat, lon), { k: TOP_K + 1, ef: Math.max(16, TOP_K) })
+      const rec = await searchRecs(latLonToXyz(lat, lon))
       startTrace(rec, null, `${lat.toFixed(2)}, ${lon.toFixed(2)}`, [lon, lat])
       const qi = $('#query-input'); if (qi) qi.value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`
     }
@@ -1417,7 +1576,7 @@
     const applyMapTheme = () => {
       const t = theme(), set = (id, k, v) => { if (map.getLayer(id)) map.setPaintProperty(id, k, v) }
       set('bg', 'background-color', t.ocean); set('country-fill', 'fill-color', t.land); set('country-line', 'line-color', t.border)
-      set('all-cities', 'circle-color', t.city); set('all-cities', 'circle-opacity', t.cityOp)
+      set('all-cities', 'circle-color', t.city); set('all-cities', 'circle-opacity', cityOpExpr())
       set('hub-links', 'line-color', levelExpr()); set('hubs', 'circle-color', levelExpr()); set('hubs', 'circle-stroke-color', t.stroke)
       set('visited', 'circle-color', t.visited); set('compare-edge', 'line-color', t.checkLine)
       set('compare-glow', 'circle-color', t.check); set('compare-core', 'circle-color', t.check); set('compare-core', 'circle-stroke-color', t.checkRing); set('compare-core', 'circle-stroke-width', t.checkRingW); set('head', 'circle-stroke-color', t.stroke)
@@ -1504,7 +1663,7 @@
       // dataset backdrop (all cities) — populated with levels in loadIndex
       map.addSource('all-cities', { type: 'geojson', data: fc([]) })
       map.addLayer({ id: 'all-cities', type: 'circle', source: 'all-cities',
-        paint: { 'circle-radius': 1.4, 'circle-color': theme().city, 'circle-opacity': theme().cityOp } })
+        paint: { 'circle-radius': 1.4, 'circle-color': theme().city, 'circle-opacity': cityOpExpr() } })
 
       // small-world links between >=L1 nodes (toggle) — the navigable graph at upper layers
       map.addSource('hub-links', { type: 'geojson', data: fc([]) })
@@ -1522,7 +1681,7 @@
         paint: {
           'circle-radius': byLevel([2.4, 4, 6, 7], 7),
           'circle-color': levelExpr(),
-          'circle-opacity': byLevel([0.6], 0.95),
+          'circle-opacity': ['case', ['==', ['get', 'off'], 1], 0.12, byLevel([0.6], 0.95)],
           'circle-stroke-color': theme().stroke, 'circle-stroke-width': byLevel([0.5], 1),
         } })
 
