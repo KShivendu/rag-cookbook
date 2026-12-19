@@ -182,6 +182,15 @@
     #topk li.self { border-bottom: 1px solid var(--line, rgba(127,127,127,.25)); margin-bottom: 2px; }
     #topk .km { color: var(--km); font-variant-numeric: tabular-nums; font-size: 12px; }
     #recall { margin: 8px 0 0; font-size: 12px; }
+    /* recall meter: one box per true nearest city, in full-scan order; filled = found, hollow = missed */
+    #recall-meter { margin: 10px 0 0; }
+    #recall-meter[hidden] { display: none; }
+    #recall-meter .rm-top { display: flex; align-items: baseline; gap: 8px; }
+    #recall-meter .rm-pct { font-size: 20px; font-weight: 700; color: var(--strong); font-variant-numeric: tabular-nums; }
+    #recall-meter .rm-lab { font-size: 12px; color: var(--muted); }
+    #recall-meter .rm-bar { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; margin-top: 6px; }
+    #recall-meter .rm-bar span { height: 8px; border-radius: 2px; box-shadow: inset 0 0 0 1.5px var(--hot); transition: background .2s; }
+    #recall-meter .rm-bar span.on { background: var(--hot); }
     #legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; color: var(--muted); font-size: 12px; }
     #legend .k { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
     #legend .k.ring { background: var(--query); box-shadow: 0 0 0 2px var(--ring); width: 9px; height: 9px; }
@@ -431,6 +440,10 @@
           <section class="sec">
             <div class="sec-h"><span>Top 10</span><span id="topk-ctx" class="muted"></span></div>
             <ol id="topk"></ol>
+            <div id="recall-meter" hidden title="Recall: the share of the true 10 nearest cities (from a full scan of every city) that the search returned">
+              <div class="rm-top"><span class="rm-pct"></span><span class="rm-lab"></span></div>
+              <div class="rm-bar"></div>
+            </div>
             <p id="recall" class="muted"></p>
           </section>
           <section class="sec">
@@ -958,13 +971,20 @@
       const activeLevel = e ? e.level : trace.topLevel
       renderLayers(activeLevel, eventIdx, done)
       if (done) {
-        narrationEl.innerHTML = `Found the top 10 with <b>${fmtInt(trace.checks)}</b> distance checks.`
+        if (sourceKind() === 'geo' && trace.queryLL) trace.exactIds ??= exactTopIds(trace.queryLL, trace.targetId)
+        const exN = trace.exactIds?.length || 0, gotIds = new Set(trace.topk.filter(t => t.rank >= 1 && t.rank <= TOP_K).map(t => String(t.id)))
+        const missN = exN - (trace.exactIds || []).filter(id => gotIds.has(String(id))).length
+        narrationEl.innerHTML = missN > 0
+          ? `Done after <b>${fmtInt(trace.checks)}</b> distance checks, but it missed ${missN} of the true ${exN} nearest.`
+          : `Found the top 10 with <b>${fmtInt(trace.checks)}</b> distance checks.`
         narrationSub.textContent = trace.filter
           ? `A full scan would check all ${fmtInt(trace.filter.count)} ${esc(trace.filter.noun)}.`
           : `A full scan would check all ${fmtInt(cityCount)} cities.`
         const first = trace.topk.find(t => t.rank === 1)
+        const ex = trace.exactIds, got = new Set(trace.topk.filter(t => t.rank >= 1 && t.rank <= TOP_K).map(t => String(t.id)))
+        const rec = ex?.length ? `, found <b>${Math.round(100 * ex.filter(id => got.has(String(id))).length / ex.length)}%</b> of the true 10 nearest` : ''
         sheetSummary.innerHTML = first
-          ? `Done: <b>${fmtInt(trace.checks)}</b> checks. Nearest is ${shortName(first.id)}${kmFromQuery(first.id) != null ? ', ' + fmtKm(kmFromQuery(first.id)) : ''}`
+          ? `Done: <b>${fmtInt(trace.checks)}</b> checks${rec}. Nearest is ${shortName(first.id)}${kmFromQuery(first.id) != null ? ', ' + fmtKm(kmFromQuery(first.id)) : ''}`
           : `Done: ${fmtInt(trace.checks)} checks`
       } else if (e) {
         narrationEl.innerHTML = narrate(e, eventIdx)
@@ -1128,11 +1148,27 @@
       best.delete(self)
       return head.concat([...best].sort((a, b) => a[1] - b[1]).slice(0, TOP_K).map(([id, dis], i) => ({ id, dis, rank: i + 1 })))
     }
+    // recall meter: how many of the true nearest cities (a full scan's answer) are in the list now
+    const renderMeter = (exactIds, foundIds, done) => {
+      const el = $('#recall-meter')
+      if (!exactIds || !exactIds.length) { el.hidden = true; return }
+      el.hidden = false
+      const found = new Set([...foundIds].map(String)), hits = exactIds.filter(id => found.has(String(id))).length, want = exactIds.length
+      el.querySelector('.rm-pct').textContent = `${Math.round(100 * hits / want)}%`
+      el.querySelector('.rm-lab').textContent = `${hits} of ${want} true nearest found${done ? '' : ' so far'}`
+      el.querySelector('.rm-bar').style.gridTemplateColumns = `repeat(${want}, 1fr)`
+      el.querySelector('.rm-bar').innerHTML = exactIds.map((id, i) =>
+        `<span class="${found.has(String(id)) ? 'on' : ''}" title="#${i + 1} in a full scan: ${esc(cityName(id))}${found.has(String(id)) ? '' : ' (missed)'}"></span>`).join('')
+      return { hits, want }
+    }
     let prevTopIds = new Set()
     const renderTopkPanel = (eventIdx = trace.events.length - 1, done = true) => {
       const shown = done ? trace.topk.filter(t => t.rank <= TOP_K) : runningTopk(eventIdx)
       $('#topk-ctx').textContent = trace.queryLabel
       const recallEl = $('#recall')
+      // ground truth exists for the geographic index (its vectors are the coordinates)
+      if (sourceKind() === 'geo' && trace.queryLL) trace.exactIds ??= exactTopIds(trace.queryLL, trace.targetId)
+      const meter = renderMeter(trace.exactIds, shown.filter(t => t.rank >= 1).map(t => t.id), done)
       if (!shown.length) {
         $('#topk').innerHTML = `<li class="wait">Fills in on layer 0, the last layer.</li>`
         recallEl.textContent = ''; prevTopIds = new Set(); return
@@ -1151,13 +1187,12 @@
       if (!done) { recallEl.textContent = `Best ${nbrs.length} ${nbrs.length === 1 ? 'city' : 'cities'} checked so far. The list can still change.`; return }
       // recall vs a full scan: exact for the geographic index (its vectors are the coordinates)
       if (sourceKind() === 'geo' && trace.queryLL) {
-        const exact = new Set(exactTopIds(trace.queryLL, trace.targetId))
-        const hits = nbrs.filter(t => exact.has(String(t.id))).length
-        const want = Math.min(TOP_K, exact.size), pool = trace.filter
-          ? `all ${fmtInt(trace.filter.count)} ${esc(trace.filter.noun)}` : `all ${fmtInt(cityCount)}`
-        recallEl.textContent = hits === want
-          ? `Same ${want === TOP_K ? '10 cities' : fmtInt(want) + (want === 1 ? ' city' : ' cities')} as a full scan of ${pool}.`
-          : `${Math.round(100 * hits / want)}% of these match a full scan of ${pool}${trace.filter ? '' : ' cities'}.`
+        const { hits, want } = meter, pool = trace.filter
+          ? `all ${fmtInt(trace.filter.count)} ${esc(trace.filter.noun)}` : `all ${fmtInt(cityCount)} cities`
+        const got = new Set(nbrs.map(t => String(t.id))), mi = trace.exactIds.findIndex(id => !got.has(String(id)))
+        if (hits === want) recallEl.textContent = `Same ${want === TOP_K ? '10 cities' : fmtInt(want) + (want === 1 ? ' city' : ' cities')} as a full scan of ${pool}.`
+        else recallEl.innerHTML = `Missed ${want - hits === 1 ? '1 city' : (want - hits) + ' cities'} a full scan of ${pool} would return, ` +
+          `such as <b>${shortName(trace.exactIds[mi])}</b> (#${mi + 1}, ${fmtKm(kmFromQuery(trace.exactIds[mi]))}). The search stopped before it reached ${want - hits === 1 ? 'it' : 'them'}.`
       } else if (sourceKind() === 'embed') {
         recallEl.textContent = 'Nearest by name embedding, so the km column can jump around.'
       } else recallEl.textContent = ''
