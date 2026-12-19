@@ -22,7 +22,7 @@ TARGETS=(hnsw ivf)
 declare -A SRCFILE=( [hnsw]=map_viz_gl.html [ivf]=map_viz_ivf.html )
 declare -A ASSETS=(
   [hnsw]="words_cities_geonames_8000.js hnsw_index_cities_geonames_8000.bin hnsw_index_geo_8000.bin cities_geonames_10000.js hnsw_index_geo_10000.bin qdrant_filtered_graph.json qdrant_filtered_search.js"
-  [ivf]="words_cities_geonames_8000.js ivf_geo_8000.faiss ivf_mxbai_8000.faiss"
+  [ivf]="cities_geonames_10000.js ivf_geo_10000.faiss ivf_search.js words_cities_geonames_8000.js ivf_geo_8000.faiss ivf_mxbai_8000.faiss"
 )
 WR=(npx --yes wrangler@latest)
 export CLOUDFLARE_ACCOUNT_ID=$ACCOUNT

@@ -13,6 +13,12 @@ stored in the inverted lists so feder can read centroids + assignments).
 
   python build_faiss_ivf.py geo 8000
   python build_faiss_ivf.py mxbai 50000
+  python build_faiss_ivf.py geo 10000     # the /lab/ivf default; also writes
+                                          # ivf_geo_10000.expected.json (see below)
+
+For geo indexes it also writes ivf_geo_<n>.expected.json: faiss's own top-11 for a
+few queries at several nprobe values. check_ivf_parity.mjs replays the same
+searches with ivf_search.js (the page's search) and must get the same cities.
 """
 import json
 import math
@@ -67,6 +73,32 @@ SOURCES = {"geo": geo_vectors, "mxbai": mxbai_vectors, "geoclip": geoclip_vector
            "learned": learned_vectors}
 
 
+# test searches for the parity check: cities by row id, and points that are not cities
+EXPECT_IDS = [0, 48, 96, 110, 1515]                  # San Francisco, Berlin, Bengaluru, Tokyo, Rajpur Sonarpur (10k ids)
+EXPECT_POINTS = [(0.0, 0.0), (-33.9, 18.4), (64.1, -21.9), (-54.8, -68.3)]
+EXPECT_NPROBE = [1, 3, 8, 20]
+
+
+def write_expected(index, vecs: np.ndarray, n: int, source: str) -> None:
+    queries = [{"id": i, "vector": vecs[i].tolist()} for i in EXPECT_IDS if i < len(vecs)]
+    for lat, lon in EXPECT_POINTS:
+        la, lo = math.radians(lat), math.radians(lon)
+        queries.append({"lat": lat, "lon": lon,
+                        "vector": [math.cos(la) * math.cos(lo), math.cos(la) * math.sin(lo), math.sin(la)]})
+    cases = []
+    for q in queries:
+        x = np.array([q["vector"]], dtype=np.float32)
+        for nprobe in EXPECT_NPROBE:
+            index.nprobe = nprobe
+            dist, ids = index.search(x, 11)
+            cases.append({**{k: v for k, v in q.items() if k != "vector"}, "vector": q["vector"], "nprobe": nprobe,
+                          "ids": ids[0].tolist(), "dist": dist[0].tolist()})
+            print(f"  expect {q.get('id', (q.get('lat'), q.get('lon')))} nprobe={nprobe}: {ids[0][:5].tolist()}", flush=True)
+    out = f"ivf_{source}_{n}.expected.json"
+    Path(out).write_text(json.dumps({"faiss_version": faiss.__version__, "k": 11, "cases": cases}))
+    print(f"wrote {out} ({len(cases)} cases)")
+
+
 def main() -> None:
     source = sys.argv[1]
     n = int(sys.argv[2])
@@ -80,6 +112,9 @@ def main() -> None:
     index.train(vecs)
     index.add(vecs)               # default ids 0..N-1 preserve row order
     index.nprobe = 8
+    if source == "geo":
+        write_expected(index, vecs, n, source)
+        index.nprobe = 8
     out = f"ivf_{source}_{n}.faiss"
     faiss.write_index(index, out)
     print(f"wrote {out} ({Path(out).stat().st_size/1e6:.1f} MB)")

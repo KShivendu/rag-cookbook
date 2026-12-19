@@ -2,165 +2,525 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>IVF clustering on the globe — geonames cities (maplibre)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <script>
+    // theme before first paint: shared with the HNSW page, else the blog's, else the system setting
+    try {
+      const t = localStorage.getItem('hnsw-theme') || localStorage.getItem('theme')
+      document.documentElement.dataset.theme = t === 'light' || t === 'dark' ? t
+        : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+    } catch (e) { document.documentElement.dataset.theme = 'dark' }
+  </script>
+  <title>IVF search on a globe</title>
+  <meta name="description" content="Watch an IVF vector search over 10,000 world cities: compare the query with 100 cluster centres, then check every city in the closest clusters." />
+  <meta property="og:title" content="IVF search on a globe" />
+  <meta property="og:description" content="Watch an IVF vector search pick the closest clusters of world cities, then check every city in them." />
+  <meta name="theme-color" content="#05070f" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2305070f'/%3E%3Ccircle cx='10' cy='11' r='2.4' fill='%23F5C542'/%3E%3Ccircle cx='7' cy='15' r='2' fill='%23F5C542'/%3E%3Ccircle cx='22' cy='10' r='2.4' fill='%234CC9F0'/%3E%3Ccircle cx='25' cy='14' r='2' fill='%234CC9F0'/%3E%3Ccircle cx='15' cy='23' r='2.4' fill='%23FF6FB5'/%3E%3Ccircle cx='19' cy='25' r='2' fill='%23FF6FB5'/%3E%3Ccircle cx='16' cy='15' r='2.6' fill='%23fff'/%3E%3C/svg%3E" />
   <link href="./vendor/maplibre-gl.css" rel="stylesheet" />
   <style>
-    :root { color-scheme: dark; }
+    :root {
+      color-scheme: dark;
+      --bg: #05070f; --bar: #070b18; --card: rgba(9, 15, 31, 0.92); --line: #1a2848; --line2: #26385f;
+      --text: #e7f0ff; --muted: #8ea2c4; --dim: #62779c; --accent: #2d65ff; --accent2: #56cfe1;
+      --hot: #FF5A36; --panel-w: 304px; --sheet-h: 0px; --player-h: 46px;
+      --field: #0c1326; --btn: #11203b; --btn-line: #2a3f6b; --btn-text: #dce9ff; --btn-hover: #172a4d;
+      --hover: #14223f; --link: #a9c4ee; --link-hover: #3f5d96; --tog: #c4d5f2; --seg-on: #1a3366; --seg-on-text: #fff;
+      --strong: #fff; --narr: #dbe7fb; --km: #9fc7ff; --dialog: #0a1124; --help-text: #c9d7ef; --sheet-text: #c9d9f5;
+      --backdrop: rgba(2, 4, 10, .65); --error: #ff9a8a; --space: #000; --lbl: #ffd9c9; --lbl-shadow: #000;
+      --query: #fff; --check: #fff; --dash: #9fb2d0; --ring: rgba(255,255,255,.3); --shadow: rgba(0,0,0,.55);
+      --loc-bg: #2a3d66; --loc-line: #6a8ccc; --loc-text: #fff; --loc-hover-bg: #34497a; --loc-hover-line: #8fb0ea; --loc-on: #5b9bff;
+    }
+    /* light theme: page colours. The map's own colours live in THEMES in the script. */
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #eef1f6; --bar: #f8f9fc; --card: rgba(255, 255, 255, 0.95); --line: #dbe2ec; --line2: #c5d0de;
+      --text: #142033; --muted: #4f607a; --dim: #6b7a91; --accent: #2457e6; --accent2: #0a7891; --hot: #ce483c;
+      --field: #ffffff; --btn: #eef2f8; --btn-line: #c5d0de; --btn-text: #1b2a44; --btn-hover: #e2e8f2;
+      --hover: #e8edf5; --link: #2f4f86; --link-hover: #8fa3c4; --tog: #2a3a55; --seg-on: #dbe5f7; --seg-on-text: #13306b;
+      --strong: #0b1526; --narr: #22324d; --km: #1d5fb4; --dialog: #ffffff; --help-text: #2e3e59; --sheet-text: #22324d;
+      --backdrop: rgba(20, 30, 50, .35); --error: #c0392b;
+      --space: radial-gradient(ellipse at 50% 45%, #f6f8fb 0%, #eef2f7 60%, #e6ebf2 100%);   /* soft sky, 13 to 16 dE from the sea */ --lbl: #7a2415; --lbl-shadow: #fff;
+      --query: #ffffff; --check: #ffc21a; --dash: #5d6f8c; --ring: rgba(20,33,61,.3); --shadow: rgba(20,30,50,.18);
+      --loc-bg: #ffffff; --loc-line: #7d93b8; --loc-text: #1b2a44; --loc-hover-bg: #eef2f8; --loc-hover-line: #4f6fa8; --loc-on: #1a66e0;
+    }
     * { box-sizing: border-box; }
-    html, body { margin: 0; height: 100%; background: #05070f; color: #d7e5ff;
-      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
-    #app { display: flex; flex-direction: column; height: 100vh; }
-    #controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-      padding: 10px 14px; border-bottom: 1px solid #16213f; background: #070b18; z-index: 5; }
-    #controls label { font-size: 13px; color: #9fb2d0; display: inline-flex; align-items: center; gap: 6px; }
-    #controls input[type=text] { background: #0c1326; border: 1px solid #23335c; color: #e7f0ff;
-      padding: 6px 8px; border-radius: 6px; min-width: 220px; }
-    #controls select { background: #0c1326; border: 1px solid #23335c; color: #e7f0ff; padding: 6px 8px; border-radius: 6px; }
-    #controls button { background: #14315f; border: 1px solid #2d65ff; color: #dce9ff;
-      padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; }
-    #controls button:hover { background: #1b3f7a; }
-    #controls button.secondary { background: #11203b; border-color: #2a3f6b; }
-    #controls a.navlink { font-size: 12px; color: #7fa8e0; text-decoration: none; border: 1px solid #2a3f6b; padding: 6px 10px; border-radius: 6px; }
-    #status { font-size: 12px; color: #8aa0c6; margin-left: 4px; }
-    #status.error { color: #ff8a8a; }
-    #stage { position: relative; flex: 1; }
-    #map { position: absolute; inset: 0; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+      font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--accent2); outline-offset: 1px; }
+    #app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+
+    /* ---- header ---------------------------------------------------------- */
+    #topbar { display: flex; align-items: center; gap: 16px; padding: 10px 16px 8px; background: var(--bar); }
+    #topbar .brand { flex: 1; min-width: 0; }
+    #topbar h1 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: .1px; }
+    #topbar .sub { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+    #navlinks { display: flex; gap: 8px; align-items: center; flex: none; }
+    a.navlink, .ghost { font-size: 12px; color: var(--link); text-decoration: none; background: none;
+      border: 1px solid var(--line2); padding: 5px 10px; border-radius: 6px; white-space: nowrap; }
+    #theme-btn { width: 30px; padding: 4px 0; display: inline-grid; place-items: center; }
+    #theme-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+    #theme-btn .moon { fill: currentColor; stroke: none; }
+    :root[data-theme="light"] #theme-btn .sun, :root:not([data-theme="light"]) #theme-btn .moon { display: none; }
+    a.navlink:hover, .ghost:hover { border-color: var(--link-hover); color: var(--text); }
+
+    /* ---- controls -------------------------------------------------------- */
+    #controls { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+      padding: 8px 16px 10px; border-bottom: 1px solid var(--line); background: var(--bar); z-index: 5; }
+    .group { display: flex; align-items: center; gap: 6px; }
+    .group.query { flex: 0 1 560px; min-width: 0; position: relative; }
+    /* city suggestions: drawn by the page (a <datalist> barely works on phones) */
+    #suggest { position: absolute; top: calc(100% + 4px); left: 0; z-index: 50; margin: 0; padding: 4px 0; list-style: none;
+      background: var(--bar); border: 1px solid var(--line2); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+      max-height: min(320px, 50vh); overflow-y: auto; }
+    #suggest[hidden] { display: none; }
+    #suggest li { padding: 8px 12px; cursor: pointer; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #suggest li .rest { color: var(--muted); }
+    #suggest li.on, #suggest li:hover { background: var(--seg-on); color: var(--seg-on-text); }
+    #suggest li.on .rest, #suggest li:hover .rest { color: inherit; opacity: .75; }
+    @media (max-width: 760px) { #suggest li { padding: 11px 12px; font-size: 15px; } }
+    #query-input { flex: 1; min-width: 0; background: var(--field); border: 1px solid var(--line2); color: var(--text);
+      padding: 6px 10px; border-radius: 6px; }
+    #query-input::placeholder { color: var(--dim); }
+    .btn { background: var(--btn); border: 1px solid var(--btn-line); color: var(--btn-text); padding: 6px 11px;
+      border-radius: 6px; font-size: 12.5px; white-space: nowrap; }
+    .btn:hover { background: var(--btn-hover); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .btn.primary:hover { background: #3d73ff; }
+    .sel { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+    .sel select { background: var(--field); border: 1px solid var(--line2); color: var(--text); padding: 5px 6px; border-radius: 6px; }
+    .narrow, .t-short { display: none; }
+    .dev-only { display: none !important; }
+    body.dev .dev-only { display: flex !important; }
+    .dev-only input { background: var(--field); border: 1px solid var(--line2); padding: 5px 8px; border-radius: 6px; min-width: 170px; }
+    #status { font-size: 12px; color: var(--muted); }
+    #status.error { color: var(--error); }
+
+    /* ---- stage ----------------------------------------------------------- */
+    #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+    #map { position: absolute; inset: 0; background: var(--space); }   /* space around the globe */
     .maplibregl-ctrl-attrib, .maplibregl-ctrl-logo { display: none !important; }
+    .float { position: absolute; z-index: 4; background: var(--card); border: 1px solid var(--line);
+      border-radius: 10px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+
+    /* map view options (top-left) */
+    #mapbar { top: 12px; left: 12px; display: flex; gap: 4px; padding: 4px; align-items: center; }
+    #mapbar .btn { padding: 4px 9px; font-size: 12px; background: transparent; border-color: transparent; }
+    #mapbar .btn:hover { background: var(--hover); }
+    .tog { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; font-size: 12px;
+      color: var(--tog); border-radius: 6px; cursor: pointer; user-select: none; white-space: nowrap; }
+    .tog:hover { background: var(--hover); }
+    .tog input { margin: 0; accent-color: var(--accent2); }
+
+    /* player (bottom) */
+    #player { left: 12px; right: calc(var(--panel-w) + 24px); bottom: 12px; display: flex; align-items: center;
+      gap: 10px; padding: 7px 10px; max-width: 760px; }
+    #play-btn { width: 34px; height: 30px; border-radius: 7px; border: 1px solid var(--accent); background: var(--accent);
+      color: #fff; display: grid; place-items: center; padding: 0; flex: none; }
+    #play-btn svg { width: 14px; height: 14px; fill: currentColor; }
+    #scrub { flex: 1; min-width: 60px; accent-color: var(--accent2); }
+    #step-count { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; min-width: 64px; text-align: right; white-space: nowrap; }
+    .seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 7px; overflow: hidden; flex: none; }
+    .seg button { background: none; border: 0; padding: 4px 8px; font-size: 11.5px; color: var(--muted); }
+    .seg button + button { border-left: 1px solid var(--line2); }
+    .seg button.on { background: var(--seg-on); color: var(--seg-on-text); }
+
+    /* "my location" button, bottom-right of the map like Google Maps */
+    #locate-btn { position: absolute; z-index: 4; right: calc(var(--panel-w) + 24px); bottom: calc(var(--player-h) + 22px);
+      width: 48px; height: 48px; padding: 0; border-radius: 12px; display: grid; place-items: center;
+      background: var(--loc-bg); border: 1.5px solid var(--loc-line); color: var(--loc-text); box-shadow: 0 4px 14px var(--shadow);
+      transition: color .2s, background .2s, border-color .2s; }
+    #locate-btn:hover { background: var(--loc-hover-bg); border-color: var(--loc-hover-line); }
+    #locate-btn:active { transform: scale(.96); }
+    #locate-btn svg { width: 26px; height: 26px; fill: currentColor; }
+    #locate-btn .me { display: none; }
+    #locate-btn.on { color: var(--loc-on); border-color: var(--loc-on); }
+    #locate-btn.on .me { display: inline; }
+    #locate-btn.busy svg { animation: blink 1s ease-in-out infinite; }
+    #locate-btn.err { color: var(--error); }
+    @keyframes blink { 50% { opacity: .3; } }
+    .me-dot { width: 14px; height: 14px; border-radius: 50%; background: #4c8dff; border: 2px solid #fff;
+      box-shadow: 0 0 6px rgba(0,0,0,.6); position: relative; pointer-events: none; }
+    .me-dot::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; background: rgba(76,141,255,.35);
+      animation: me-pulse 2s ease-out infinite; }
+    @keyframes me-pulse { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+
+    /* side panel */
+    #panel { top: 12px; right: 12px; width: var(--panel-w); max-height: calc(100% - 24px); overflow: auto;
+      padding: 12px 14px 14px; scrollbar-width: thin; scrollbar-color: var(--btn-line) transparent; }
+    #panel-toggle { display: none; }
+    .sec + .sec { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+    .sec-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+      font-size: 11px; font-weight: 650; letter-spacing: .6px; text-transform: uppercase; color: var(--dim); margin-bottom: 8px; }
+    .sec-h .muted { text-transform: none; letter-spacing: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .muted { color: var(--muted); }
+    #layers { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: auto 1fr auto auto; column-gap: 10px; row-gap: 2px; }
+    #layers li { display: contents; }
+    #layers li > span { padding: 3px 0; transition: color .2s, opacity .2s; }
+    #layers .hd > span { font-size: 10.5px; color: var(--dim); padding-bottom: 4px; }
+    #layers .sw { width: 9px; height: 9px; border-radius: 50%; align-self: center; padding: 0 !important; }
+    #layers .hd .sw { background: none; }
+    #layers .num { text-align: right; font-variant-numeric: tabular-nums; }
+    #layers li.todo > span { opacity: .45; }
+    #layers li.active > span:not(.sw) { color: var(--strong); font-weight: 600; }
+    #layers li.active .sw { box-shadow: 0 0 0 3px var(--ring); }
+    #narration { margin: 10px 0 0; min-height: 2.9em; font-size: 13px; color: var(--narr); }
+    #narration b { color: var(--strong); font-weight: 650; }
+    #narration-sub { margin: 2px 0 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.45em; }
+    #topk { list-style: none; margin: 0; padding: 0; }
+    #topk li { display: grid; grid-template-columns: 18px 1fr auto; gap: 8px; align-items: baseline; padding: 3px 0; }
+    #topk .rk { color: var(--hot); font-variant-numeric: tabular-nums; font-size: 11.5px; text-align: right; }
+    #topk .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #topk .rg { color: var(--dim); font-size: 11.5px; margin-left: 4px; }
+    #topk li.wait { display: block; color: var(--muted); font-style: italic; padding: 4px 0; }
+    #topk li.new { animation: topk-in .7s ease-out; }
+    @keyframes topk-in { from { background: color-mix(in srgb, var(--hot) 28%, transparent); } to { background: transparent; } }
+    #topk li.self .nm { color: var(--muted); }
+    #topk li.self { border-bottom: 1px solid var(--line, rgba(127,127,127,.25)); margin-bottom: 2px; }
+    #topk .km { color: var(--km); font-variant-numeric: tabular-nums; font-size: 12px; }
+    #recall { margin: 8px 0 0; font-size: 12px; }
+    /* recall meter: one box per true nearest city, in full-scan order; filled = found, hollow = missed */
+    #recall-meter { margin: 10px 0 0; }
+    #recall-meter[hidden] { display: none; }
+    #recall-meter .rm-top { display: flex; align-items: baseline; gap: 8px; }
+    #recall-meter .rm-pct { font-size: 20px; font-weight: 700; color: var(--strong); font-variant-numeric: tabular-nums; }
+    #recall-meter .rm-lab { font-size: 12px; color: var(--muted); }
+    #recall-meter .rm-bar { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; margin-top: 6px; }
+    #recall-meter .rm-bar span { height: 8px; border-radius: 2px; box-shadow: inset 0 0 0 1.5px var(--hot); transition: background .2s; }
+    #recall-meter .rm-bar span.on { background: var(--hot); }
+    #legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; color: var(--muted); font-size: 12px; }
+    #legend .k { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+    #legend .k.ring { background: var(--query); box-shadow: 0 0 0 2px var(--ring); width: 9px; height: 9px; }
+    /* light theme: the query is a white pin with a dark outline, not a dark blob */
+    :root[data-theme="light"] .city-marker.target .dot { border: 2.5px solid #14213d; box-shadow: 0 1px 4px rgba(20, 30, 50, .4); }
+    :root[data-theme="light"] #legend .k.ring { box-shadow: 0 0 0 2px #14213d; }
+    :root { --city-off: #3a4458; }
+    :root[data-theme="light"] { --city-off: #c9ced6; }
+    #legend .k.glow { background: var(--check); box-shadow: 0 0 6px 2px color-mix(in srgb, var(--check) 55%, transparent); width: 7px; height: 7px; }
+    #legend .dash { display: inline-block; width: 16px; margin-right: 6px; vertical-align: 3px; border-top: 2px dashed var(--dash); }
+
+    /* markers + popups */
     .city-marker { display: flex; align-items: center; gap: 4px; pointer-events: none; white-space: nowrap; }
-    .city-marker .dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid #05070f; }
-    .city-marker .lbl { font-size: 10px; color: #ffd9c9; text-shadow: 0 0 3px #000, 0 0 3px #000; }
-    .city-marker.target .lbl { color: #fff; font-size: 11px; }
-    #panel { position: absolute; top: 12px; right: 12px; width: 280px; max-height: calc(100% - 24px);
-      overflow: auto; background: rgba(8, 14, 30, 0.92); border: 1px solid #1c2c50;
-      border-radius: 8px; padding: 12px 14px; font-size: 12px; backdrop-filter: blur(4px); z-index: 4; }
-    #panel h3 { margin: 0 0 6px; font-size: 14px; color: #e7f0ff; }
-    #panel .ctx { color: #8aa0c6; margin-bottom: 8px; line-height: 1.4; }
-    #panel table { width: 100%; border-collapse: collapse; }
-    #panel th, #panel td { text-align: left; padding: 2px 4px; font-weight: 400; }
-    #panel th { color: #6f86ad; border-bottom: 1px solid #1c2c50; }
-    #panel td.dist, #panel td.geo { text-align: right; font-variant-numeric: tabular-nums; color: #9fc7ff; }
-    #legend { margin-top: 10px; color: #8aa0c6; line-height: 1.7; }
-    #legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
-    #timeline { display: flex; align-items: center; gap: 10px; }
-    #scrub { width: 180px; }
-    #step-readout { font-size: 12px; color: #cfe0ff; }
-    #step-readout .why { color: #8aa0c6; }
-    #panel-toggle { display: none; width: 100%; background: none; border: 0; cursor: pointer;
-      color: #9fc7ff; font-size: 12px; font-weight: 600; padding: 2px 0 8px; text-align: center; }
-    .maplibregl-popup.hov-popup .maplibregl-popup-content { background: #0c1326; color: #e7f0ff;
-      border: 1px solid #2d65ff; border-radius: 6px; font-size: 12px; padding: 6px 9px; line-height: 1.5;
+    .city-marker .dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--bg); }
+    .city-marker .lbl { font-size: 10.5px; color: var(--lbl); text-shadow: 0 0 3px var(--lbl-shadow), 0 0 3px var(--lbl-shadow), 0 0 6px var(--lbl-shadow); }
+    .city-marker.target .dot { width: 11px; height: 11px; box-shadow: 0 0 0 3px var(--ring); }
+    .city-marker.target .lbl { color: var(--strong); font-size: 11.5px; font-weight: 600; }
+    .maplibregl-popup.hov-popup .maplibregl-popup-content { background: var(--field); color: var(--text);
+      border: 1px solid var(--line2); border-radius: 6px; font-size: 12px; padding: 6px 9px; line-height: 1.5;
       box-shadow: 0 2px 10px rgba(0,0,0,.5); }
     .maplibregl-popup.hov-popup .maplibregl-popup-tip { display: none; }
-    .maplibregl-popup.hov-popup .cell { color: #9fc7ff; font-weight: 700; }
-    #dl-bar { position: absolute; top: 0; left: 0; right: 0; height: 22px; display: none;
-      background: rgba(7, 11, 24, 0.92); border-bottom: 1px solid #1c2c50; z-index: 6; }
-    #dl-fill { position: absolute; inset: 0 auto 0 0; width: 0;
-      background: linear-gradient(90deg, #2d65ff, #56cfe1); transition: width .12s linear; }
-    #dl-text { position: relative; display: block; text-align: center; line-height: 22px;
-      font-size: 11px; color: #dce9ff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+    .maplibregl-popup.hov-popup .lvl { font-weight: 700; }
+
+    /* index download bar + first-load overlay */
+    #dl-bar { position: absolute; top: 0; left: 0; right: 0; height: 3px; display: none; z-index: 6; background: rgba(45,101,255,.15); }
+    #dl-fill { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .12s linear; }
+    #loading { position: absolute; inset: 0; display: grid; place-items: center; z-index: 5; pointer-events: none;
+      color: var(--muted); font-size: 13px; transition: opacity .4s; }
+    #loading.gone { opacity: 0; }
+    #loading .spin { width: 22px; height: 22px; margin: 0 auto 10px; border-radius: 50%;
+      border: 2px solid var(--line2); border-top-color: var(--accent2); animation: spin .9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* help dialog */
+    #help { max-width: 520px; width: calc(100% - 32px); background: var(--dialog); color: var(--text); border: 1px solid var(--line2);
+      border-radius: 12px; padding: 20px 22px 18px; line-height: 1.55; }
+    #help::backdrop { background: var(--backdrop); }
+    #help h2 { margin: 0 0 10px; font-size: 16px; }
+    #help p { margin: 0 0 10px; color: var(--help-text); font-size: 13.5px; }
+    #help b { color: var(--strong); }
+    #help .row { display: flex; justify-content: flex-end; margin-top: 6px; }
+    #help .x { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 8px;
+      background: none; border: 0; color: var(--muted); font-size: 22px; line-height: 1; }
+    #help .x:hover { color: var(--strong); background: var(--hover); }
+    @media (hover: none) { .kbd-only { display: none; } }
     @media (max-width: 760px) {
-      #controls { gap: 6px 8px; padding: 8px 10px; }
-      #controls label { font-size: 12px; }
-      #controls button { padding: 6px 9px; font-size: 12px; }
-      #controls input[type=text] { min-width: 0; flex: 1 1 140px; }
-      #scrub { width: 100%; flex: 1 1 120px; }
-      #timeline { flex: 1 1 100%; }
-      #panel { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 42vh; padding: 8px 12px 10px; font-size: 11px; }
-      #panel h3 { font-size: 13px; }
-      #panel-toggle { display: block; }
-      #panel.collapsed { max-height: none; padding: 0; }
-      #panel.collapsed > *:not(#panel-toggle) { display: none; }
-      #panel.collapsed #panel-toggle { padding: 9px 0; }
-      .maplibregl-ctrl-bottom-right { display: none; }
+      #help { padding: 16px 16px 14px; max-height: calc(100% - 32px); }
+      #help p { font-size: 13px; }
     }
-    @media (max-width: 480px) {
-      #controls { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-      #controls > * { flex: 0 0 auto; }
-      #controls input[type=text] { flex: 0 0 150px; }
+
+    /* ---- phones ---------------------------------------------------------- */
+    @media (max-width: 760px) {
+      #topbar { padding: 8px 12px 6px; gap: 8px; }
+      #topbar h1 { font-size: 15px; }
+      #topbar .sub { display: none; }
+      .wide { display: none; }
+      .narrow { display: inline; }
+      #help-btn, #theme-btn { width: 28px; padding: 5px 0; text-align: center; }
+      #navlinks { gap: 6px; }
+      a.navlink { padding: 5px 8px; }
+      #controls { padding: 6px 12px 8px; gap: 6px; }
+      .group.query { flex: 1 1 100%; }
+      .group.opts { flex: 1 1 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+      .sel { min-width: 0; }
+      #nprobe-wrap { grid-column: 1 / -1; }
+      #nprobe-wrap .lab { display: inline; white-space: nowrap; }
+      .sel .lab { display: none; }
+      .sel select { width: 100%; min-width: 0; font-size: 12px; padding: 6px 4px; }
+      .btn { padding: 6px 9px; }
+      #status:empty { display: none; }
+      #status { flex: 1 1 100%; }
+      #mapbar { top: 8px; left: 8px; }
+      #mapbar .reset { display: none; }
+      #panel { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 46%;
+        padding: 0 12px 10px; font-size: 12.5px; }
+      #panel-toggle { display: flex; position: sticky; top: 0; z-index: 1; width: 100%; align-items: center; gap: 8px;
+        background: var(--dialog); border: 0; padding: 9px 0 8px; text-align: left; color: var(--sheet-text); font-size: 12.5px; }
+      #panel-toggle .chev { margin-left: auto; color: var(--dim); flex: none; padding-left: 6px; }
+      #sheet-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sheet-open { display: none; font-weight: 600; color: var(--muted); }
+      #panel:not(.collapsed) #sheet-summary { display: none; }
+      #panel:not(.collapsed) .sheet-open { display: inline; }
+      #panel.collapsed { max-height: none; overflow: hidden; }
+      #panel.collapsed .panel-body { display: none; }
+      #player { left: 8px; right: 8px; bottom: calc(var(--sheet-h) + 16px); padding: 6px 8px; gap: 8px; }
+      #locate-btn { right: 8px; bottom: calc(var(--sheet-h) + var(--player-h) + 26px); }
+      #step-count { min-width: 0; }
+      .city-marker .lbl { font-size: 9.5px; }
     }
+    @media (max-width: 400px) {
+      #topbar h1 { font-size: 15px; }
+      .t-long { display: none; }
+      .t-short { display: inline; }
+      a.navlink { padding: 6px 7px; font-size: 11.5px; }
+      .seg button { padding: 0 7px; }
+    }
+    /* phones held sideways: little height, so one compact header row and a narrower panel */
+    @media (max-height: 500px) and (min-width: 761px) {
+      :root { --panel-w: 260px; }
+      #topbar { padding: 6px max(12px, env(safe-area-inset-left)) 2px; }
+      #topbar h1 { font-size: 14px; }
+      #topbar .sub { display: none; }
+      #controls { flex-wrap: nowrap; padding: 4px max(12px, env(safe-area-inset-left)) 6px; gap: 8px; }
+      .group.query { flex: 1 1 200px; }
+      .group.opts { flex: none; }
+      .sel .lab { display: none; }
+      #status { position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%); z-index: 6;
+        background: var(--card); padding: 3px 10px; border-radius: 6px; white-space: nowrap; }
+      #status:empty { display: none; }
+      #panel { top: 8px; right: max(8px, env(safe-area-inset-right)); max-height: calc(100% - 16px); padding: 8px 12px 10px; font-size: 12px; }
+      #legend { display: none; }
+      .sec + .sec { margin-top: 10px; padding-top: 8px; }
+      #narration { min-height: 0; font-size: 12px; }
+      #topk li { padding: 1px 0; }
+      #mapbar { top: 8px; left: max(8px, env(safe-area-inset-left)); }
+      #player { bottom: calc(8px + env(safe-area-inset-bottom)); left: max(8px, env(safe-area-inset-left)); right: calc(var(--panel-w) + 20px); padding: 5px 8px; }
+      #locate-btn { right: calc(var(--panel-w) + 20px); bottom: calc(var(--player-h) + 16px + env(safe-area-inset-bottom)); }
+    }
+    /* phones: finger-sized targets, 16px text fields (iOS zooms the page on smaller ones),
+       and room for the notch / home bar */
+    @media (max-width: 760px) {
+      #topbar { padding-top: max(8px, env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+      #topbar h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #controls { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+      #query-input { font-size: 16px; padding: 7px 10px; }
+      .sel select { font-size: 14px; height: 36px; }
+      .btn { min-height: 36px; }
+      #help-btn, #theme-btn, a.navlink { min-height: 32px; display: inline-flex; align-items: center; justify-content: center; }
+      #mapbar .btn, #mapbar .tog { min-height: 34px; }
+      #play-btn { width: 40px; height: 36px; }
+      .seg button { min-height: 34px; }
+      #scrub { height: 28px; }
+      #panel-toggle { min-height: 40px; }
+      #panel { bottom: calc(8px + env(safe-area-inset-bottom)); }
+      #player { bottom: calc(var(--sheet-h) + 16px + env(safe-area-inset-bottom)); }
+      #locate-btn { width: 50px; height: 50px; bottom: calc(var(--sheet-h) + var(--player-h) + 26px + env(safe-area-inset-bottom)); }
+    }
+    /* ---- IVF only --------------------------------------------------------- */
+    #ivf-note { margin: 10px 0 0; padding: 0 0 0 10px; border-left: 3px solid var(--accent2); font-size: 12.5px; line-height: 1.45; }
+    #ivf-note b { color: var(--strong); }
+    #ivf-note[hidden] { display: none; }
+    @media (min-width: 761px) { #nprobe-select { width: 150px; flex: none; } }
+    #topk li.missed .nm { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--hot); }
+    #topk li.missed .rk { color: var(--muted); }
+    #topk li.cap { display: block; margin: 6px 0 0; padding: 6px 0 2px; border-top: 1px dashed var(--line2); font-size: 11.5px; color: var(--muted); }
+    #topk li.cap + li.cap, #topk li.missed + li.cap { border-top: 0; margin: 0; padding-top: 2px; }
+    #legend .k.centre { background: var(--centre); box-shadow: 0 0 0 1.5px var(--bg); width: 8px; height: 8px; }
+    .city-marker.missed .dot { width: 14px; height: 0; border: 0; }
+    .city-marker.missed .lbl { color: var(--hot); font-weight: 600; }
+    #legend .k.miss { background: none; box-shadow: inset 0 0 0 2px var(--hot); }
+    #legend .k.cells { background: conic-gradient(#F5C542 0 33%, #4CC9F0 0 66%, #FF6FB5 0); }
+    :root { --centre: #e7f0ff; }
+    :root[data-theme="light"] { --centre: #14213d; }
+    #layers .sw.centre { background: var(--centre); }
+    #layers .sw.check { background: var(--accent2); }
   </style>
 </head>
 <body>
   <div id="app">
+    <header id="topbar">
+      <div class="brand">
+        <h1><span class="t-long">IVF search on a globe</span><span class="t-short">IVF on a globe</span></h1>
+        <p class="sub">Watch one vector search pick the closest cluster centres, then check every city in those clusters.</p>
+      </div>
+      <nav id="navlinks">
+        <button id="theme-btn" class="ghost" type="button" aria-label="Switch to light theme" title="Switch to light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="moon" d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/><g class="sun"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></g></svg></button>
+        <button id="help-btn" class="ghost" type="button" aria-label="How to read this"><span class="wide">How to read this</span><span class="narrow">?</span></button>
+        <a class="navlink" href="./map_viz_gl.html">← HNSW</a>
+      </nav>
+    </header>
     <div id="controls">
-      <a class="navlink" href="./map_viz_gl.html">← HNSW</a>
-      <label>Dataset:
-        <select id="dataset-select">
-          <option value="8000" selected>Geonames 8k</option>
+      <div class="group query">
+        <input id="query-input" type="text" autocomplete="off" spellcheck="false" role="combobox"
+          aria-autocomplete="list" aria-controls="suggest" aria-expanded="false"
+          aria-label="Query" placeholder="city name, or lat, lon" />
+        <ul id="suggest" role="listbox" hidden></ul>
+        <button id="run-btn" class="btn primary">Search</button>
+      </div>
+      <div class="group opts">
+        <button id="random-btn" class="btn">Random<span class="wide"> city</span></button>
+        <label class="sel"><span class="lab">Dataset</span>
+          <select id="dataset-select" aria-label="Dataset">
+          <option value="demo10000" selected>10k world cities</option>
+          <option value="8000">8k world cities</option>
           <option value="50000">Geonames 50k</option>
         </select>
-      </label>
-      <label>Source:
-        <select id="source-select">
+        </label>
+        <label class="sel"><span class="lab">Vectors</span>
+          <select id="source-select" aria-label="Vectors">
           <option value="geo" selected>Geographic (lat/long)</option>
           <option value="mxbai">Embedding (mxbai)</option>
           <option value="learned">Learned (trained geo model)</option>
         </select>
-      </label>
-      <label>Query: <input id="query-input" type="text" list="query-list" /><datalist id="query-list"></datalist></label>
-      <button id="run-btn">Run</button>
-      <button id="random-btn" class="secondary">Random</button>
-      <label>nprobe <input id="nprobe" type="range" min="1" max="32" value="3" style="width:90px;" /> <span id="nprobe-val">3</span></label>
-      <span style="width:1px;height:22px;background:#1c2c50;"></span>
-      <div id="timeline">
-        <button id="play-btn">⏸ Pause</button>
-        <input id="scrub" type="range" min="0" max="1000" value="0" />
-        <label>Speed <input id="speed" type="range" min="0.25" max="4" step="0.25" value="1" style="width:80px;" /></label>
+        </label>
+        <label class="sel" id="nprobe-wrap"><span class="lab">Search</span>
+          <select id="nprobe-select" aria-label="How many clusters to search">
+          <option value="1">1 cluster</option><option value="2">2 clusters</option>
+          <option value="3" selected>3 clusters</option><option value="5">5 clusters</option>
+          <option value="10">10 clusters</option><option value="20">20 clusters</option>
+        </select>
+        </label>
       </div>
-      <button id="proj-btn" class="secondary">🗺 Flat (2D)</button>
-      <button id="reset-view-btn" class="secondary">Reset View</button>
-      <label>Embed: <input id="embed-url" type="text" style="min-width:150px;" /></label>
-      <span id="status">loading…</span>
+      <div class="group dev-only">
+        <label class="sel">Embed server <input id="embed-url" type="text" /></label>
+        <button id="embed-connect-btn" class="btn">Connect</button>
+      </div>
+      <span id="status" role="status"></span>
     </div>
     <div id="stage">
       <div id="map"></div>
-      <div id="dl-bar"><div id="dl-fill"></div><span id="dl-text"></span></div>
-      <div id="panel">
-        <button id="panel-toggle" type="button"></button>
-        <h3>IVF search</h3>
-        <div id="step-readout" class="ctx">—</div>
-        <h3 style="margin-top:10px;">Top-K results</h3>
-        <div id="topk-ctx" class="ctx"></div>
-        <table>
-          <thead><tr><th>#</th><th>City</th><th class="dist">Dist</th><th class="geo">Geo km</th></tr></thead>
-          <tbody id="topk-body"></tbody>
-        </table>
-        <div id="legend">
-          <div><span class="sw" style="background:#5b6b8c"></span>city (colored by cell)</div>
-          <div><span class="sw" style="background:#FFC247"></span>probed cell (nprobe nearest)</div>
-          <div><span class="sw" style="background:#FFFFFF"></span>query target / centroid</div>
-          <div><span class="sw" style="background:#F36E4B"></span>top-K result</div>
+      <div id="dl-bar"><div id="dl-fill"></div></div>
+      <div id="loading"><div><div class="spin"></div><span id="loading-text">Loading cities…</span></div></div>
+
+      <div id="mapbar" class="float">
+        <button id="proj-btn" class="btn" type="button">Flat map</button>
+        <button id="reset-view-btn" class="btn reset" type="button">Reset view</button>
+        <label class="tog" title="Keep the camera on the search as it moves"><input id="follow-path" type="checkbox" checked /> Follow</label>
+        <label class="tog" id="regions-wrap" title="Shade the part of the globe each cluster covers"><input id="regions-toggle" type="checkbox" /> Regions</label>
+      </div>
+
+      <button id="locate-btn" type="button" title="Search from my location" aria-label="Search from my location">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.94 11A8.99 8.99 0 0 0 13 3.06V1h-2v2.06A8.99 8.99 0 0 0 3.06 11H1v2h2.06A8.99 8.99 0 0 0 11 20.94V23h2v-2.06A8.99 8.99 0 0 0 20.94 13H23v-2h-2.06zM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14z"/><circle class="me" cx="12" cy="12" r="4"/></svg>
+      </button>
+
+      <div id="player" class="float">
+        <button id="play-btn" type="button" aria-label="Pause"></button>
+        <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Search progress" />
+        <span id="step-count"></span>
+        <div class="seg" id="speed" role="group" aria-label="Speed">
+          <button type="button" data-s="0.5">½×</button><button type="button" data-s="1" class="on">1×</button><button type="button" data-s="2">2×</button><button type="button" data-s="4">4×</button>
         </div>
       </div>
+
+      <aside id="panel" class="float">
+        <button id="panel-toggle" type="button"><span id="sheet-summary"></span><span class="sheet-open">Search details</span><span class="chev"></span></button>
+        <div class="panel-body">
+          <section class="sec">
+            <div class="sec-h"><span>Search steps</span></div>
+            <ol id="layers"></ol>
+            <p id="narration"></p>
+            <p id="narration-sub"></p>
+            <p id="ivf-note" hidden></p>
+          </section>
+          <section class="sec">
+            <div class="sec-h"><span>Top 10</span><span id="topk-ctx" class="muted"></span></div>
+            <ol id="topk"></ol>
+            <div id="recall-meter" hidden title="Recall: the share of the true 10 nearest cities (from a full scan of every city) that the search returned">
+              <div class="rm-top"><span class="rm-pct"></span><span class="rm-lab"></span></div>
+              <div class="rm-bar"></div>
+            </div>
+            <p id="recall" class="muted"></p>
+          </section>
+          <section class="sec">
+            <div id="legend">
+              <span><span class="k ring"></span>query</span>
+              <span id="legend-centre"><span class="k centre"></span>cluster centre</span>
+              <span><span class="k glow"></span>distance check</span>
+              <span><span class="k" style="background:var(--hot)"></span>top-10 result</span>
+              <span id="legend-cells"><span class="k cells"></span>cluster colours</span>
+              <span id="legend-miss" hidden><span class="k miss"></span>missed neighbour</span>
+            </div>
+          </section>
+        </div>
+      </aside>
     </div>
   </div>
+
+  <dialog id="help">
+    <button class="x" type="button" id="help-x" aria-label="Close">×</button>
+    <h2>How to read this</h2>
+    <p>Each city is a vector. With <b>Geographic</b> vectors, a city's vector is its position on the globe, so cities near each other on the map are near each other in vector space. With <b>Embedding</b> vectors, it's the mxbai embedding of the city's name, so a cluster can hold cities from every continent.</p>
+    <p>Before any search, IVF splits the cities into <span id="help-nlist">100</span> clusters with k-means. Each cluster has a centre, the average of its cities' vectors, and every city belongs to the cluster with the closest centre. Each city is coloured by its cluster. Turn on <b>Regions</b> to shade the area each cluster covers: every point in a region is closer to that cluster's centre than to any other centre.</p>
+    <p>A search has two steps. <b>Step 1</b> compares the query with every cluster centre and keeps the closest few. <b>Step 2</b> checks every city in those clusters, and no other city.</p>
+    <p>So IVF can miss a city that sits close to the query but just over a cluster border, in a cluster it didn't search. A red ring marks each one. Searching more clusters finds more of them but checks more cities. Try <b>1 cluster</b> from Nassau, Bahamas.</p>
+    <p>This is a faiss <b>IndexIVFFlat</b> built over these cities, and the page returns the same results as faiss. Glowing dots are distance checks.</p>
+    <p>Click anywhere on the globe to search from that spot, or press the location button to search from where you are.<span class="kbd-only"> Space plays or pauses, and the arrow keys step one check at a time.</span></p>
+    <div class="row"><button class="btn primary" type="button" id="help-close">Got it</button></div>
+  </dialog>
 
   <script src="./vendor/maplibre-gl.js"></script>
   <script src="./vendor/topojson-client.min.js"></script>
   <script type="module">
-    const { Feder } = await import(`./vendor/feder-local.js?ts=${Date.now()}`)
+    const { FederIndex } = await import(`./vendor/feder-local.js?ts=${Date.now()}`)
+    const IVF_FILES_V = 1   // bump when ivf_search.js or an ivf_*.faiss file changes
+    const { searchIvf } = await import(`./ivf_search.js?v=${IVF_FILES_V}`)
 
+    // Production (the blog and the Worker) hides the controls that need a local embed server.
+    // ?dev / ?prod force either mode (for testing).
+    const QS = new URLSearchParams(location.search)
+    const DEV = QS.has('prod') ? false : QS.has('dev') || !/(^|\.)kshivendu\.dev$|\.workers\.dev$/.test(location.hostname)
+    document.body.classList.toggle('dev', DEV)
+
+    // Each dataset is a names/geo module plus a faiss IndexIVFFlat per vector source (row-aligned).
+    // nlist = sqrt(N) clusters (build_faiss_ivf.py).
     const DATASETS = {
-      '8000': { label: 'Geonames 8k', words: './words_cities_geonames_8000.js',
+      'demo10000': { label: '10k world cities', words: './cities_geonames_10000.js', geo: 'ivf_geo_10000.faiss' },
+      '8000': { label: '8k world cities', words: './words_cities_geonames_8000.js',
         geo: 'ivf_geo_8000.faiss', mxbai: 'ivf_mxbai_8000.faiss', learned: 'ivf_learned_8000.faiss' },
       '50000': { label: 'Geonames 50k', words: './cities_geonames_50000.js',
         geo: 'ivf_geo_50000.faiss', mxbai: 'ivf_mxbai_50000.faiss', learned: 'ivf_learned_50000.faiss' },
     }
+    const SOURCE_NAMES = { geo: 'geographic', mxbai: 'embedding', learned: 'learned' }
     const datasetSelect = document.querySelector('#dataset-select')
     const sourceSelect = document.querySelector('#source-select')
-    const sourceKind = () => sourceSelect.value
-    const isGeoLike = () => sourceKind() === 'geo' || sourceKind() === 'learned'  // both are 3D-sphere spaces
+    const sourceKind = () => sourceSelect.value || 'geo'
+    const onSphere = () => sourceKind() === 'geo' || sourceKind() === 'learned'   // 3D vectors with a place on the map
     const activeDataset = () => DATASETS[datasetSelect.value]
     const activeIndexFile = () => activeDataset()[sourceKind()]
-    let mediaUrls = [], geoCoords = []
+    let mediaUrls = [], geoCoords = [], cityCount = 0
     const TOP_K = 10
     document.querySelector('#embed-url').value = `http://${location.hostname || '127.0.0.1'}:8766`
 
-    const statusEl = document.querySelector('#status')
+    const $ = (s) => document.querySelector(s)
+    const statusEl = $('#status')
     const setStatus = (m, e = false) => { statusEl.textContent = m; statusEl.classList.toggle('error', !!e) }
+    const loadingEl = $('#loading'), loadingText = $('#loading-text')
+    const setLoading = (m) => { if (m) { loadingText.textContent = m; loadingEl.classList.remove('gone') } else loadingEl.classList.add('gone') }
 
     // ---- helpers -----------------------------------------------------------
+    // map colours per theme, the same as the HNSW page (check_colors.py, palette_search.py).
+    // The six "cells" colours are its layer colours: >= 15 dE apart and >= 3:1 on land and sea.
+    const THEMES = {
+      dark: { ocean: '#0a1f44', land: '#303f55', border: '#55709f', city: '#6b88bb', cityOp: 0.5,
+        check: '#ffffff', checkLine: '#ffffff', checkRing: '#ffffff', checkRingW: 0, stroke: '#05070f', centre: '#e7f0ff',
+        cells: ['#F5C542', '#4CC9F0', '#A77BFF', '#FF6FB5', '#3DDC97', '#4895EF'] },
+      light: { ocean: '#a9c9ea', land: '#f7f3ea', border: '#a9b6c6', city: '#8fa1bd', cityOp: 0.55,
+        check: '#ffc21a', checkLine: '#c99400', checkRing: '#8a6400', checkRingW: 1, stroke: '#ffffff', centre: '#14213d',
+        cells: ['#7b4200', '#0574b4', '#6b33ca', '#800369', '#1f7a4f', '#2f62c4'] },
+    }
+    const theme = () => THEMES[document.documentElement.dataset.theme === 'light' ? 'light' : 'dark']
+    const hotColor = () => getComputedStyle(document.documentElement).getPropertyValue('--hot').trim()
     const lonlat = (id) => { const g = geoCoords[id]; return g ? [g.lon, g.lat] : null }
     const haversineKm = (a, b) => {
       if (!a || !b) return null
@@ -170,6 +530,14 @@
       return 2 * R * Math.asin(Math.sqrt(s))
     }
     const easeInOut = (t) => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
+    const fmtInt = (n) => Math.round(n).toLocaleString('en-US')
+    const fmtKm = (km) => km == null ? '' : `${fmtInt(km)} km`
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+    const cityName = (id) => mediaUrls[id] || `#${id}`
+    const shortName = (id) => esc(cityName(id).split(',')[0])
+    const regionName = (id) => { const p = cityName(id).split(',').map(s => s.trim()).filter(Boolean); return p.length > 1 ? esc(p[p.length - 1]) : '' }
+    const ordinal = (n) => { const r = n % 100, s = (r >= 11 && r <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'); return fmtInt(n) + s }
+    const plural = (n, one, many = one + 's') => `${fmtInt(n)} ${n === 1 ? one : many}`
     const parseLatLon = (s) => {
       const m = s.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/)
       if (!m) return null
@@ -182,318 +550,968 @@
       return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)]
     }
     const xyzToLonLat = (v) => {
-      const n = Math.hypot(v[0], v[1], v[2]) || 1
-      const x = v[0] / n, y = v[1] / n, z = v[2] / n
+      const n = Math.hypot(v[0], v[1], v[2]) || 1, x = v[0] / n, y = v[1] / n, z = v[2] / n
       return [Math.atan2(y, x) * 180 / Math.PI, Math.atan2(z, Math.hypot(x, y)) * 180 / Math.PI]
     }
-    // stable, distinct-ish color per cluster (golden-angle hue)
-    const clusterColor = (cid) => `hsl(${(cid * 137.508) % 360}, 62%, 58%)`
+    const l2 = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; s += d * d } return s }
+
+    // Great-circle arc as [lng,lat] points, longitudes unwrapped for clean antimeridian crossings.
+    const greatCircle = (a, b, frac = 1, n = 48) => {
+      const r = (d) => d * Math.PI / 180, dg = (x) => x * 180 / Math.PI
+      const [lo1, la1] = [r(a[0]), r(a[1])], [lo2, la2] = [r(b[0]), r(b[1])]
+      const x1 = Math.cos(la1) * Math.cos(lo1), y1 = Math.cos(la1) * Math.sin(lo1), z1 = Math.sin(la1)
+      const x2 = Math.cos(la2) * Math.cos(lo2), y2 = Math.cos(la2) * Math.sin(lo2), z2 = Math.sin(la2)
+      let dot = x1 * x2 + y1 * y2 + z1 * z2; dot = Math.max(-1, Math.min(1, dot))
+      const w = Math.acos(dot), sw = Math.sin(w)
+      const out = [], steps = Math.max(2, Math.round(n * frac))
+      let prevLng = null
+      for (let i = 0; i <= steps; i++) {
+        const t = (i / steps) * frac
+        let x, y, z
+        if (sw < 1e-6) { x = x1; y = y1; z = z1 }
+        else { const A = Math.sin((1 - t) * w) / sw, B = Math.sin(t * w) / sw; x = A * x1 + B * x2; y = A * y1 + B * y2; z = A * z1 + B * z2 }
+        let lng = dg(Math.atan2(y, x)), lat = dg(Math.atan2(z, Math.sqrt(x * x + y * y)))
+        if (prevLng != null) { while (lng - prevLng > 180) lng -= 360; while (lng - prevLng < -180) lng += 360 }
+        prevLng = lng
+        out.push([lng, lat])
+      }
+      return out
+    }
+
+    // ---- the index: clusters, centres, which city is where ---------------------
+    let index = null, nlist = 0
+    let clusterOf = [], vecOf = [], members = [], centreLL = [], centreCity = [], cellColor = []
+    const readClusters = () => {
+      nlist = index.nlist
+      clusterOf = new Array(mediaUrls.length).fill(-1); vecOf = new Array(mediaUrls.length); members = []
+      index.invlists.data.forEach((l, c) => {
+        members[c] = (l.ids || []).slice()
+        ;(l.ids || []).forEach((id, j) => { clusterOf[id] = c; vecOf[id] = l.vectors[j] })
+      })
+      for (let c = 0; c < nlist; c++) members[c] ||= []
+      const centres = index.childIndex.vectors
+      // a centre is not a city: it is named after the member city closest to it
+      centreCity = centres.map((v, c) => { let b = -1, bd = Infinity
+        for (const id of members[c]) { const d = l2(vecOf[id], v); if (d < bd) { bd = d; b = id } } return b })
+      centreLL = onSphere() ? centres.map(v => xyzToLonLat(Array.from(v))) : []
+      // colour the cells with 6 colours so that touching clusters never share one: two clusters
+      // touch when a city's second-closest centre is the other one (greedy colouring, biggest first)
+      cellColor = new Array(nlist).fill(0)
+      if (onSphere()) {
+        const adj = Array.from({ length: nlist }, () => new Set())
+        mediaUrls.forEach((_, id) => {
+          const v = vecOf[id], own = clusterOf[id]; if (!v || own < 0) return
+          let b = -1, bd = Infinity
+          centres.forEach((cv, c) => { if (c === own) return; const d = l2(cv, v); if (d < bd) { bd = d; b = c } })
+          if (b >= 0) { adj[own].add(b); adj[b].add(own) }
+        })
+        const order = [...adj.keys()].sort((a, b) => adj[b].size - adj[a].size)
+        const done = new Array(nlist).fill(-1)
+        for (const c of order) {
+          const used = new Set([...adj[c]].map(n => done[n]))
+          let k = 0; while (used.has(k) && k < 5) k++
+          done[c] = k
+        }
+        cellColor = done
+      } else cellColor = cellColor.map((_, c) => c % 6)
+    }
+    // ---- cluster regions: the part of the globe where each centre is the closest ------
+    // faiss puts a vector in the cluster whose centre is nearest (L2). On the unit sphere that
+    // is the centre c with the smallest |c|^2 - 2 x.c. Label a 1-degree grid that way. Squares
+    // whose 4 corners agree are filled whole (merged into runs along each row). A square on a
+    // border is cut into 4 triangles, and each triangle is clipped along the line where two
+    // centres tie, so the borders are smooth instead of 1-degree steps.
+    const buildRegions = () => {
+      const empty = { fills: [], lines: [] }
+      if (sourceKind() !== 'geo' || index.d !== 3) return empty
+      const C = index.childIndex.vectors.map(v => Array.from(v)), n = C.length
+      const cn = C.map(c => c[0] * c[0] + c[1] * c[1] + c[2] * c[2])
+      const score = (p, c) => cn[c] - 2 * (p[0] * C[c][0] + p[1] * C[c][1] + p[2] * C[c][2])
+      const best = (p) => { let b = 0, bs = Infinity; for (let c = 0; c < n; c++) { const s = score(p, c); if (s < bs) { bs = s; b = c } } return b }
+      const vert = (lon, lat) => { const p = latLonToXyz(lat, lon); return { lon, lat, p, lab: best(p) } }
+      const S = 1, W = 360 / S, H = 180 / S, MAXRUN = 30
+      const grid = []
+      for (let j = 0; j <= H; j++) { const row = []; for (let i = 0; i <= W; i++) row.push(vert(-180 + i * S, -90 + j * S)); grid.push(row) }
+      const polys = Array.from({ length: n }, () => []), segs = []
+      const ring = (vs) => { const r = vs.map(v => [v.lon, v.lat]); r.push(r[0]); return [r] }
+      // keep the part of the polygon where centre L beats centre M
+      const clip = (poly, L, M) => {
+        const f = (v) => score(v.p, M) - score(v.p, L), out = []
+        for (let k = 0; k < poly.length; k++) {
+          const A = poly[k], B = poly[(k + 1) % poly.length], fa = f(A), fb = f(B)
+          if (fa >= 0) out.push(A)
+          if ((fa >= 0) !== (fb >= 0)) {
+            const t = fa / (fa - fb), lon = A.lon + t * (B.lon - A.lon), lat = A.lat + t * (B.lat - A.lat)
+            out.push({ lon, lat, p: latLonToXyz(lat, lon), on: M })
+          }
+        }
+        return out
+      }
+      for (let j = 0; j < H; j++) {
+        let run = null
+        // a run keeps a vertex at every grid line along its top and bottom: the globe renderer
+        // cracks where one shape has a vertex on a shared edge and its neighbour does not
+        const flush = () => {
+          if (!run) return
+          const vs = []
+          for (let x = run.x0; x <= run.x1; x += S) vs.push({ lon: x, lat: run.y0 })
+          for (let x = run.x1; x >= run.x0; x -= S) vs.push({ lon: x, lat: run.y1 })
+          polys[run.lab].push(ring(vs)); run = null
+        }
+        for (let i = 0; i < W; i++) {
+          const a = grid[j][i], b = grid[j][i + 1], c = grid[j + 1][i + 1], d = grid[j + 1][i]
+          if (a.lab === b.lab && a.lab === c.lab && a.lab === d.lab) {
+            if (run && (run.lab !== a.lab || run.x1 - run.x0 >= MAXRUN)) flush()
+            if (run) run.x1 = b.lon; else run = { lab: a.lab, x0: a.lon, x1: b.lon, y0: a.lat, y1: d.lat }
+            continue
+          }
+          flush()
+          const m = vert(a.lon + S / 2, a.lat + S / 2)
+          for (const tri of [[a, b, m], [b, c, m], [c, d, m], [d, a, m]]) {
+            const labs = [...new Set(tri.map(v => v.lab))]
+            if (labs.length === 1) { polys[labs[0]].push(ring(tri)); continue }
+            for (const L of labs) {
+              let poly = tri
+              for (const M of labs) if (M !== L && poly.length) poly = clip(poly, L, M)
+              if (poly.length < 3) continue
+              polys[L].push(ring(poly))
+              // the border: an edge whose two ends both sit on the L|M tie line (drawn once, from the smaller id)
+              for (let k = 0; k < poly.length; k++) {
+                const A = poly[k], B = poly[(k + 1) % poly.length]
+                if (A.on != null && A.on === B.on && L < A.on) segs.push([[A.lon, A.lat], [B.lon, B.lat]])
+              }
+            }
+          }
+        }
+        flush()
+      }
+      return {
+        fills: polys.map((pl, c) => pl.length ? { type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: pl }, properties: { c, col: cellColor[c] } } : null).filter(Boolean),
+        lines: [{ type: 'Feature', geometry: { type: 'MultiLineString', coordinates: segs }, properties: {} }],
+      }
+    }
+    let showRegions = false
+    const REGION_OP = () => document.documentElement.dataset.theme === 'light' ? 0.2 : 0.18
+    const regionLineColor = () => document.documentElement.dataset.theme === 'light' ? '#14213d' : '#dfe8f7'
+    // before step 2 every region is shaded the same; after it, the searched ones stand out
+    const setRegionLook = (phase) => {
+      if (!map.getLayer('regions')) return
+      const vis = showRegions && sourceKind() === 'geo' ? 'visible' : 'none'
+      map.setLayoutProperty('regions', 'visibility', vis); map.setLayoutProperty('region-lines', 'visibility', vis)
+      const base = REGION_OP()
+      map.setPaintProperty('regions', 'fill-opacity', !trace || phase === 'centres' ? base
+        : ['case', ['in', ['get', 'c'], ['literal', trace.probed]], base * 1.5, base * 0.4])
+    }
+    const centreName = (c) => centreCity[c] >= 0 ? `around ${shortName(centreCity[c])}` : `#${c}`
+    const cellExpr = () => { const c = theme().cells; return ['match', ['get', 'col'], 0, c[0], 1, c[1], 2, c[2], 3, c[3], 4, c[4], c[5]] }
+    const cityFeature = (id) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: lonlat(id) },
+      properties: { id, c: clusterOf[id], col: cellColor[clusterOf[id]] ?? 0 } })
+    const cityColorExpr = () => cellExpr()
 
     // ---- map ---------------------------------------------------------------
+    const isMobile = () => window.matchMedia('(max-width: 760px)').matches
+    const HOME = () => ({ center: [10, 25], zoom: isMobile() ? 0.6 : 1.4 })
     const map = new maplibregl.Map({
-      container: 'map', center: [10, 25], zoom: 1.4, renderWorldCopies: true,
-      style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#070f20' } }] },
+      container: 'map', ...HOME(), renderWorldCopies: true,
+      style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': theme().ocean } }] },
       attributionControl: false,
     })
+    window.__map = map   // debug hook
     map.dragRotate.disable()
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right')
+    map.touchZoomRotate.disableRotation()
     let isGlobe = true
     const fc = (features) => ({ type: 'FeatureCollection', features })
 
-    // ---- index + cluster state ---------------------------------------------
-    let feder = null, wordToId = {}, lastRun = null
-    let nlist = 0, assignment = [], centroidsLL = [], clusterSizes = []   // per-city clusterId; centroid lng/lat (geo only); #cities per cluster
-
-    // download-progress bar (stream the .faiss, hand blob to feder)
-    const dlBar = document.querySelector('#dl-bar'), dlFill = document.querySelector('#dl-fill'), dlText = document.querySelector('#dl-text')
-    const mb = (b) => (b / 1048576).toFixed(0)
-    const fetchWithProgress = async (url) => {
-      dlBar.style.display = 'block'; dlFill.style.width = '0%'; dlText.textContent = 'downloading index…'
-      const resp = await fetch(url); if (!resp.ok) throw new Error('HTTP ' + resp.status)
-      const total = +(resp.headers.get('content-length') || 0)
-      if (!resp.body) { const b = await resp.arrayBuffer(); return URL.createObjectURL(new Blob([b])) }
-      const reader = resp.body.getReader(); const chunks = []; let recv = 0
-      for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); recv += value.length
-        dlFill.style.width = (total ? Math.round(recv / total * 100) : 0) + '%'
-        dlText.textContent = total ? `downloading index… ${Math.round(recv / total * 100)}% (${mb(recv)}/${mb(total)} MB)` : `downloading… ${mb(recv)} MB` }
-      return URL.createObjectURL(new Blob(chunks))
-    }
-
-    const readClusters = () => {
-      // read the parsed faiss IVF structure feder built
-      const idx = feder.federIndex.index
-      nlist = idx.nlist
-      const lists = idx.invlists.data
-      assignment = new Array(mediaUrls.length).fill(-1)
-      lists.forEach((cell, clusterId) => { (cell.ids || []).forEach((id) => { assignment[id] = clusterId }) })
-      clusterSizes = new Array(nlist).fill(0)
-      assignment.forEach((c) => { if (c >= 0) clusterSizes[c]++ })
-      // centroids (geo only -> lng/lat)
-      centroidsLL = []
-      const cvecs = idx.childIndex && idx.childIndex.vectors
-      if (isGeoLike() && cvecs) centroidsLL = cvecs.map((v) => xyzToLonLat(Array.from(v)))
-    }
-
-    const cityFeature = (id) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: lonlat(id) },
-      properties: { id, c: assignment[id], color: clusterColor(assignment[id]) } })
-
-    const rebuildStatic = () => {
-      if (!map.getSource('cities')) return
-      // all cities, colored by cell (dim base layer)
-      map.getSource('cities').setData(fc(geoCoords.map((g, i) => g ? cityFeature(i) : null).filter(Boolean)))
-      // centroids (geo)
-      const cf = centroidsLL.map((ll, cid) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: ll }, properties: { cid } }))
-      map.getSource('centroids').setData(fc(cf))
-    }
-
     // ---- animation state ---------------------------------------------------
-    let trace = null, playing = true, progress = 0, lastTs = null, rafId = null
-    const scrub = document.querySelector('#scrub'), speedEl = document.querySelector('#speed')
-    const playBtn = document.querySelector('#play-btn'), stepReadout = document.querySelector('#step-readout')
+    let trace = null, playing = true, progress = 0, lastTs = null, rafId = null, speedMul = 1
+    let followPath = true, lastPanelKey = '', lastMapKey = '', fromMe = false
+    const scrub = $('#scrub'), playBtn = $('#play-btn'), stepCount = $('#step-count')
+    const narrationEl = $('#narration'), narrationSub = $('#narration-sub'), sheetSummary = $('#sheet-summary')
     let targetMarker = null, topkMarkers = []
-
-    const clearMarkers = () => { if (targetMarker) { targetMarker.remove(); targetMarker = null } topkMarkers.forEach(m => m.remove()); topkMarkers = [] }
+    const ICON_PLAY = '<svg viewBox="0 0 16 16"><path d="M4 2.5v11l9.5-5.5z"/></svg>'
+    const ICON_PAUSE = '<svg viewBox="0 0 16 16"><path d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg>'
+    const ICON_REPLAY = '<svg viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 1-5.2 3.7l1.6.6A3.8 3.8 0 1 0 8 4.2V6L4.8 3.3 8 .7z"/></svg>'
+    const setPlayIcon = () => {
+      const done = progress >= 1
+      playBtn.innerHTML = playing ? ICON_PAUSE : done ? ICON_REPLAY : ICON_PLAY
+      playBtn.setAttribute('aria-label', playing ? 'Pause' : done ? 'Replay' : 'Play')
+    }
+    const clearCityMarkers = () => {
+      if (targetMarker) { targetMarker.remove(); targetMarker = null }
+      topkMarkers.forEach(m => m.remove()); topkMarkers = []
+    }
     const makeMarkerAt = (lngLat, kind, color, label) => {
-      const el = document.createElement('div'); el.className = 'city-marker' + (kind === 'target' ? ' target' : '')
+      const el = document.createElement('div')
+      el.className = 'city-marker' + (kind === 'target' ? ' target' : kind === 'missed' ? ' missed' : '')
       el.innerHTML = `<span class="dot" style="background:${color}"></span><span class="lbl">${label}</span>`
       return new maplibregl.Marker({ element: el, anchor: 'left' }).setLngLat(lngLat).addTo(map)
     }
 
+    // ---- camera ---------------------------------------------------------------
+    // van Wijk & Nuij's fly-to curve (the one MapLibre's flyTo uses), planned in "globe zoom"
+    // so a flight over the far north doesn't race (same as the HNSW page)
+    const viewShortSide = () => {
+      const p = map.getPadding(), el = map.getContainer()
+      return Math.max(160, Math.min(el.clientWidth - p.left - p.right, el.clientHeight - p.top - p.bottom))
+    }
+    const RHO = 1.42
+    const smooth = (t) => t * t * (3 - 2 * t)
+    const gz = (z, lat) => z - Math.log2(Math.max(0.05, Math.cos(lat * Math.PI / 180)))
+    const flyParams = (g0, g1, km) => {
+      const r2 = RHO * RHO, w0 = viewShortSide(), w1 = w0 / 2 ** (g1 - g0)
+      const u1 = km * 512 * 2 ** g0 / 40075
+      if (u1 < 1) return { u1, w0, w1, S: Math.abs(Math.log(w1 / w0)) / RHO }
+      const r = (i) => { const b = (w1 * w1 - w0 * w0 + (i ? -1 : 1) * r2 * r2 * u1 * u1) / (2 * (i ? w1 : w0) * r2 * u1)
+        return Math.log(Math.sqrt(b * b + 1) - b) }
+      const r0 = r(0)
+      return { u1, w0, w1, r0, S: (r(1) - r0) / RHO }
+    }
+    const flightPose = (a, za, b, zb, t) => {
+      const g0 = gz(za, a[1]), P = flyParams(g0, gz(zb, b[1]), haversineKm(a, b) || 0)
+      const k = smooth(Math.max(0, Math.min(1, t))), s = k * P.S, r2 = RHO * RHO
+      let u, w
+      if (P.r0 == null) { u = k; w = Math.exp((P.w1 < P.w0 ? -1 : 1) * RHO * s) }
+      else {
+        w = Math.cosh(P.r0) / Math.cosh(P.r0 + RHO * s)
+        u = P.w0 * ((Math.cosh(P.r0) * Math.tanh(P.r0 + RHO * s) - Math.sinh(P.r0)) / r2) / P.u1
+      }
+      const center = greatCircle(a, b, Math.max(0, Math.min(1, u)), 24).at(-1)
+      const g = Math.max(isMobile() ? -0.2 : 0.3, g0 - Math.log2(w))
+      return { center, zoom: g - gz(0, center[1]) }
+    }
+    // a camera that fits these points, longitudes unwrapped around the first; a set that spans
+    // the world gets the whole globe, centred on the first point
+    const fitPoints = (pts, maxZoom = 6, pad = 60) => {
+      if (!pts.length) return null
+      const ref = pts[0][0]
+      let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity
+      for (const [lng0, lat] of pts) {
+        let lng = lng0; while (lng - ref > 180) lng -= 360; while (lng - ref < -180) lng += 360
+        w = Math.min(w, lng); e = Math.max(e, lng); s = Math.min(s, lat); n = Math.max(n, lat)
+      }
+      if (e - w > 200 || n - s > 120) return { center: pts[0], zoom: HOME().zoom }
+      const cam = map.cameraForBounds([[w, s], [e, n]], { padding: pad, maxZoom })
+      if (!cam) return null
+      const c = maplibregl.LngLat.convert(cam.center)
+      return { center: [c.lng, c.lat], zoom: Math.max(isMobile() ? 0.4 : 1.2, cam.zoom) }
+    }
+    let camBlend = null
+    const startCamBlend = (ms = 900) => {
+      map.stop()
+      const c = map.getCenter()
+      camBlend = { from: [c.lng, c.lat], zoom: map.getZoom(), t0: performance.now(), ms }
+    }
+    const updatePadding = () => {
+      const panel = $('#panel'), player = $('#player')
+      document.documentElement.style.setProperty('--player-h', player.offsetHeight + 'px')
+      if (isMobile()) {
+        const sheet = panel.offsetHeight
+        document.documentElement.style.setProperty('--sheet-h', sheet + 'px')
+        map.setPadding({ top: 40, left: 0, right: 0, bottom: sheet + player.offsetHeight + 24 })
+      } else map.setPadding({ top: 0, left: 0, right: panel.offsetWidth + 24, bottom: player.offsetHeight + 24 })
+    }
+
+    // ---- timeline ---------------------------------------------------------------
+    // Step 1 (every centre) plays in a fixed 3.2 s, then 1.4 s to pick the closest clusters and
+    // fly to them, then step 2 at 45 cities a second (2.5 s to 14 s). Every check is the same
+    // cost in IVF; the counts in the panel say how many there were.
+    const timesFor = (n1, n2) => {
+      const c = 3.2, p = 1.4, s = Math.max(2.5, Math.min(14, n2 / 45))
+      return { c, p, s, total: c + p + s }
+    }
+    // progress (0..1) -> which phase and which check
+    const stateAt = (prog) => {
+      const T = trace.T, t = prog * T.total, n1 = nlist, n2 = trace.n2
+      if (prog >= 0.9995) return { phase: 'done', idx: n1 + n2 - 1 }
+      if (t < T.c) return { phase: 'centres', idx: Math.min(n1 - 1, Math.floor(t / T.c * n1)) }
+      if (t < T.c + T.p || !n2) return { phase: 'pick', idx: n1 - 1, f: Math.min(1, (t - T.c) / T.p) }
+      return { phase: 'cities', idx: n1 + Math.min(n2 - 1, Math.floor((t - T.c - T.p) / T.s * n2)) }
+    }
+    // where progress lands at the end of check i
+    const progressAtEvent = (i) => {
+      const T = trace.T
+      const t = i < nlist ? (i + 1) / nlist * T.c : T.c + T.p + (i - nlist + 1) / trace.n2 * T.s
+      return Math.min(1, t / T.total - 1e-7)
+    }
+    const camPose = (st) => {
+      if (st.phase === 'centres') return trace.pose1
+      if (st.phase === 'pick') return flightPose(trace.pose1.center, trace.pose1.zoom, trace.pose2.center, trace.pose2.zoom, st.f)
+      return trace.pose2
+    }
+    const applyCamera = (st) => {
+      const pose = camPose(st)
+      if (camBlend) {
+        const f = Math.min(1, (performance.now() - camBlend.t0) / camBlend.ms)
+        const p = flightPose(camBlend.from, camBlend.zoom, pose.center, pose.zoom, f)
+        if (f >= 1) camBlend = null
+        map.jumpTo(p)
+      } else map.jumpTo(pose)
+    }
+
+    // ---- panel -----------------------------------------------------------------
+    const kmFromQuery = (ll) => trace.queryLL && ll ? haversineKm(trace.queryLL, ll) : null
+    // the closest `nprobe` centres among the first i+1 checked
+    const closestCentres = (i) => trace.events.slice(0, Math.min(nlist, i + 1)).slice().sort((a, b) => a.d - b.d).slice(0, trace.nprobe).map(e => e.cluster)
+    const renderSteps = (st) => {
+      const n2 = trace.n2, step = st.phase === 'centres' ? 1 : st.phase === 'done' ? 3 : 2
+      const c1 = step > 1 ? nlist : st.idx + 1, c2 = st.phase === 'cities' ? st.idx - nlist + 1 : st.phase === 'done' ? n2 : 0
+      const row = (n, cls, label, items, checks) => {
+        const state = step > n ? 'done' : step === n ? 'active' : 'todo'
+        return `<li class="${state}"><span class="sw ${cls}"></span><span>${label}</span><span class="num">${fmtInt(items)}</span><span class="num">${fmtInt(checks)}</span></li>`
+      }
+      $('#layers').innerHTML = '<li class="hd"><span class="sw"></span><span>Step</span><span class="num">Items</span><span class="num">Checks</span></li>' +
+        row(1, 'centre', '1. Cluster centres', nlist, c1) +
+        row(2, 'check', `2. Cities in ${plural(trace.nprobe, 'cluster')}`, n2, c2)
+    }
+    const narrate = (st) => {
+      const e = trace.events[st.idx]
+      if (st.phase === 'centres') {
+        const top = closestCentres(st.idx), r = top.indexOf(e.cluster)
+        return `Step 1: check the centre of the cluster <b>${centreName(e.cluster)}</b>. ` +
+          (r >= 0 ? `It's the ${r === 0 ? 'closest' : ordinal(r + 1) + ' closest'} so far.` : `Not among the ${trace.nprobe === 1 ? 'closest' : trace.nprobe + ' closest'}.`)
+      }
+      if (st.phase === 'pick') {
+        const names = trace.probed.map(c => `<b>${centreName(c)}</b>`)
+        return `The ${trace.nprobe === 1 ? 'closest centre wins' : plural(trace.nprobe, 'closest centre') + ' win'}: ` +
+          `${names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0]}. Step 2 checks only their cities.`
+      }
+      const j = st.idx - nlist, prev = trace.events[st.idx - 1]
+      const lead = !prev || prev.step === 1 || prev.cluster !== e.cluster
+        ? `Cluster ${e.rank + 1} of ${trace.nprobe}, ${centreName(e.cluster)}: ` : ''
+      const rank = trace.runRank[j]
+      return `${lead}${lead ? 'check' : 'Check'} <b>${shortName(e.id)}</b>. ` + (e.id === trace.targetId ? 'It is the query itself.'
+        : rank ? `It's in the top 10 at #${rank}.` : 'Not in the top 10.')
+    }
+    const narrateSub = (st) => {
+      const e = trace.events[st.idx]
+      const ll = e.step === 1 ? centreLL[e.cluster] : lonlat(e.id)
+      if (st.phase === 'pick') return `${fmtInt(trace.n2)} of ${fmtInt(cityCount)} cities are in ${trace.nprobe === 1 ? 'it' : 'them'}.`
+      const km = kmFromQuery(ll)
+      return `distance ${e.d.toFixed(4)}` + (km != null ? `  ·  ${fmtKm(km)} away` : '')
+    }
+    const renderNote = (st) => {
+      const el = $('#ivf-note')
+      el.hidden = st.phase === 'centres'
+      if (el.hidden) return
+      const parts = trace.probed.map(c => `${centreName(c)} (${fmtInt(members[c].length)})`)
+      el.innerHTML = `Searching <b>${plural(trace.nprobe, 'cluster')}</b> of ${fmtInt(nlist)}: ${parts.join(', ')}. ` +
+        `That's ${fmtInt(trace.n2)} of ${fmtInt(cityCount)} cities, ${(100 * trace.n2 / cityCount).toFixed(1)}%. Every other city is skipped.`
+    }
+    // the best 10 cities checked so far in step 2
+    const runningTopk = (st) => {
+      const upto = st.phase === 'cities' ? st.idx : -1, seen = []
+      for (let i = nlist; i <= upto; i++) seen.push(trace.events[i])
+      seen.sort((a, b) => a.d - b.d || a.id - b.id)
+      return rankRows(seen.map(e => ({ id: e.id, dis: e.d })))
+    }
+    // the query city itself is #0 (an exact match); neighbours are 1..10
+    const rankRows = (rows) => {
+      let nbr = 1
+      return rows.slice(0, TOP_K + 1).map(r => ({ ...r, rank: r.id === trace.targetId ? 0 : nbr++ }))
+        .filter(r => r.rank <= TOP_K).sort((a, b) => a.rank - b.rank)
+    }
+    // recall meter: how many of the true nearest cities (a full scan's answer) are in the list now
+    const renderMeter = (exactIds, foundIds, done) => {
+      const el = $('#recall-meter')
+      if (!exactIds || !exactIds.length) { el.hidden = true; return }
+      el.hidden = false
+      const found = new Set([...foundIds].map(String)), hits = exactIds.filter(id => found.has(String(id))).length, want = exactIds.length
+      el.querySelector('.rm-pct').textContent = `${Math.round(100 * hits / want)}%`
+      el.querySelector('.rm-lab').textContent = `${hits} of ${want} true nearest found${done ? '' : ' so far'}`
+      el.querySelector('.rm-bar').style.gridTemplateColumns = `repeat(${want}, 1fr)`
+      el.querySelector('.rm-bar').innerHTML = exactIds.map((id, i) =>
+        `<span class="${found.has(String(id)) ? 'on' : ''}" title="#${i + 1} in a full scan: ${esc(cityName(id))}${found.has(String(id)) ? '' : ' (missed)'}"></span>`).join('')
+      return { hits, want }
+    }
+    let prevTopIds = new Set()
+    const renderTopk = (st) => {
+      const done = st.phase === 'done'
+      const shown = done ? trace.topk : runningTopk(st)
+      $('#topk-ctx').textContent = trace.queryLabel
+      const recallEl = $('#recall')
+      renderMeter(trace.exactIds, shown.map(t => t.id), done)
+      if (!shown.length) {
+        $('#topk').innerHTML = `<li class="wait">Fills in during step 2.</li>`
+        recallEl.textContent = ''; prevTopIds = new Set(); return
+      }
+      const row = (t, cls, rk, sub) => {
+        const km = kmFromQuery(lonlat(t.id))
+        return `<li class="${cls}" title="${esc(cityName(t.id))}"><span class="rk">${rk}</span>` +
+          `<span class="nm">${shortName(t.id)}<span class="rg">${sub}</span></span><span class="km">${km == null ? '' : fmtKm(km)}</span></li>`
+      }
+      let html = shown.map(t => row(t, `${!done && prevTopIds.size && !prevTopIds.has(t.id) ? 'new' : ''}${t.rank === 0 ? ' self' : ''}`,
+        t.rank, t.rank === 0 ? 'exact match' : regionName(t.id))).join('')
+      if (done && trace.missed.length) {
+        const MAXM = 5, more = trace.missed.length - MAXM
+        html += `<li class="cap">Missed. The number is its rank in a full scan.</li>` +
+          trace.missed.slice(0, MAXM).map(m => row(m, 'missed', m.exactRank, regionName(m.id))).join('') +
+          (more > 0 ? `<li class="cap">and ${plural(more, 'more city', 'more cities')}</li>` : '')
+      }
+      $('#topk').innerHTML = html
+      prevTopIds = new Set(shown.map(t => t.id))
+      if (!done) { recallEl.textContent = `Best ${plural(shown.filter(t => t.rank > 0).length, 'city', 'cities')} checked so far. The list can still change.`; return }
+      const nb = trace.topk.filter(t => t.rank > 0).length, want = trace.exactIds.length
+      if (!trace.missed.length) recallEl.textContent = nb < TOP_K
+        ? `Found only ${plural(nb, 'city', 'cities')}: the ${trace.nprobe === 1 ? 'cluster' : plural(trace.nprobe, 'cluster')} searched hold${trace.nprobe === 1 ? 's' : ''} no more.`
+        : `Same 10 cities as a full scan of all ${fmtInt(cityCount)}.`
+      else {
+        const m = trace.missed[0]
+        recallEl.innerHTML = (trace.missed.length === want ? `Missed all ${want} nearest cities. ` : `Missed ${trace.missed.length} of the ${want} nearest cities. `) +
+          `<b>${shortName(m.id)}</b> (#${m.exactRank} in a full scan) is in the cluster ${centreName(m.cluster)}, ` +
+          `the ${ordinal(m.clusterRank)} closest centre, so it was never checked. ` +
+          `Searching ${plural(trace.needProbe, 'cluster')} would find all ${want}.`
+      }
+    }
+    const renderPanel = (st) => {
+      const key = `${st.phase}:${st.idx}`
+      if (key === lastPanelKey) return
+      lastPanelKey = key
+      renderSteps(st); renderNote(st); renderTopk(st)
+      if (st.phase === 'done') {
+        const nMiss = trace.missed.length, want = trace.exactIds.length
+        narrationEl.innerHTML = (nMiss === 0 ? 'Found the 10 nearest cities' : nMiss === want ? `Done, but it missed all ${want} nearest cities`
+          : `Done, but it missed ${nMiss} of the ${want} nearest cities`) +
+          ` after <b>${fmtInt(nlist + trace.n2)}</b> distance checks: ${fmtInt(nlist)} centres, then ${fmtInt(trace.n2)} cities.`
+        narrationSub.textContent = `A full scan would check all ${fmtInt(cityCount)} cities.`
+        const first = trace.topk.find(t => t.rank === 1)
+        const found = trace.exactIds.length - trace.missed.length
+        sheetSummary.innerHTML = first ? `Done: found <b>${Math.round(100 * found / trace.exactIds.length)}%</b> of the true 10 nearest. Nearest is ${shortName(first.id)}${kmFromQuery(lonlat(first.id)) != null ? ', ' + fmtKm(kmFromQuery(lonlat(first.id))) : ''}`
+          : `Done: ${fmtInt(nlist + trace.n2)} checks`
+      } else {
+        narrationEl.innerHTML = narrate(st)
+        narrationSub.textContent = narrateSub(st)
+        sheetSummary.innerHTML = `<span style="color:${st.phase === 'centres' ? 'var(--centre)' : 'var(--accent2)'}">●</span> Step ${st.phase === 'centres' ? 1 : 2}  ·  ${narrate(st).replace(/<[^>]+>/g, '')}`
+      }
+    }
+
+    // ---- map frame -------------------------------------------------------------
+    const pt = (ll, props = {}) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: ll }, properties: props })
+    const setPhaseLook = (phase) => {
+      // once the clusters are picked, every other city fades
+      if (map.getLayer('all-cities')) map.setPaintProperty('all-cities', 'circle-opacity', phase === 'centres' ? theme().cityOp : theme().cityOp * 0.3)
+      if (map.getLayer('centres')) map.setPaintProperty('centres', 'circle-opacity', phase === 'centres' ? 0.95 : 0.35)
+      setRegionLook(phase)
+    }
     const renderFrame = () => {
-      if (!trace || !map.getSource('active')) return
-      const { probed, targetLL, topk, nprobe } = trace
-      // reveal probed cells over the first 65% of the timeline, then top-k
-      const revealCount = Math.max(0, Math.min(nprobe, Math.ceil(easeInOut(Math.min(1, progress / 0.65)) * nprobe)))
-      const revealed = new Set(probed.slice(0, revealCount))
-
-      // active cities = members of revealed probed cells
-      const actFeats = []
-      if (revealCount > 0) {
-        for (let id = 0; id < assignment.length; id++) {
-          if (revealed.has(assignment[id]) && lonlat(id)) actFeats.push(cityFeature(id))
+      if (!trace || !map.getSource('glow')) return
+      const st = stateAt(progress)
+      if (followPath && (playing || camBlend) && st.phase !== 'done') applyCamera(st)
+      const key = `${st.phase}:${st.idx}`
+      if (key !== lastMapKey) {
+        const prevPhase = lastMapKey.split(':')[0]
+        lastMapKey = key
+        if (prevPhase !== st.phase) setPhaseLook(st.phase)
+        const q = trace.queryLL, glow = [], edge = []
+        // ringed centres: the closest so far in step 1, the chosen ones after
+        const ringed = st.phase === 'centres' ? closestCentres(st.idx) : trace.probed
+        map.getSource('centre-pick').setData(fc(onSphere() ? ringed.map((c, r) => pt(centreLL[c], { c, col: cellColor[c], r })) : []))
+        map.getSource('probed-cities').setData(fc(st.phase === 'centres' ? [] : trace.probedIds.map(cityFeature)))
+        const checked = []
+        if (st.phase === 'cities' || st.phase === 'done')
+          for (let i = nlist; i <= st.idx; i++) checked.push(cityFeature(trace.events[i].id))
+        map.getSource('checked').setData(fc(checked))
+        if (st.phase === 'centres' && onSphere()) {
+          const WIN = 10
+          for (let i = Math.max(0, st.idx - WIN + 1); i <= st.idx; i++) glow.push(pt(centreLL[trace.events[i].cluster], { g: 1 - (st.idx - i) / WIN }))
+          if (q) edge.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: greatCircle(q, centreLL[trace.events[st.idx].cluster]) }, properties: {} })
+        } else if (st.phase === 'pick' && onSphere() && q) {
+          trace.probed.forEach(c => edge.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: greatCircle(q, centreLL[c]) }, properties: {} }))
+        } else if (st.phase === 'cities') {
+          const WIN = 16
+          for (let i = Math.max(nlist, st.idx - WIN + 1); i <= st.idx; i++) { const ll = lonlat(trace.events[i].id); if (ll) glow.push(pt(ll, { g: 1 - (st.idx - i) / WIN })) }
+          const ll = lonlat(trace.events[st.idx].id)
+          if (q && ll) edge.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: greatCircle(q, ll) }, properties: {} })
         }
+        map.getSource('glow').setData(fc(glow))
+        map.getSource('edge').setData(fc(edge))
+        map.getSource('missed').setData(fc(st.phase === 'done' ? trace.missed.map(m => pt(lonlat(m.id), { id: m.id })).filter(f => f.geometry.coordinates) : []))
+        $('#legend-miss').hidden = !(st.phase === 'done' && trace.missed.length)
       }
-      map.getSource('active').setData(fc(actFeats))
-
-      // probed centroids (geo) highlighted + lines from query
-      const pc = [], lines = []
-      if (centroidsLL.length) {
-        probed.slice(0, revealCount).forEach((cid) => {
-          if (!centroidsLL[cid]) return
-          pc.push({ type: 'Feature', geometry: { type: 'Point', coordinates: centroidsLL[cid] }, properties: { cid } })
-          if (targetLL) lines.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: [targetLL, centroidsLL[cid]] }, properties: {} })
-        })
+      if (st.phase === 'done' && topkMarkers.length === 0) {
+        trace.topk.forEach(t => { if (t.rank >= 1 && lonlat(t.id)) topkMarkers.push(makeMarkerAt(lonlat(t.id), 'topk', 'var(--hot)', t.rank <= 3 ? `${t.rank}. ${shortName(t.id)}` : `${t.rank}`)) })
+        const m = trace.missed[0]   // the closest city IVF missed gets a label next to its ring
+        if (m && lonlat(m.id)) topkMarkers.push(makeMarkerAt(lonlat(m.id), 'missed', 'transparent', `missed: ${shortName(m.id)}`))
       }
-      map.getSource('probed-centroids').setData(fc(pc))
-      map.getSource('probe-lines').setData(fc(lines))
-
-      // top-k markers near the end
-      if (progress >= 0.999 && topkMarkers.length === 0)
-        topk.forEach((id, i) => { if (lonlat(id)) topkMarkers.push(makeMarkerAt(lonlat(id), 'topk', '#F36E4B', `${i + 1}. ${(mediaUrls[id] || '').split(',')[0]}`)) })
-      else if (progress < 0.999 && topkMarkers.length) { topkMarkers.forEach(m => m.remove()); topkMarkers = [] }
-
-      const cand = actFeats.length
-      stepReadout.innerHTML = `Coarse: probing <b>${revealCount}/${nprobe}</b> nearest cells` +
-        `<br><span class="why">scanning ${cand} candidate cities • ${Math.round(progress * 100)}%</span>`
+      else if (st.phase !== 'done' && topkMarkers.length) { topkMarkers.forEach(m => m.remove()); topkMarkers = [] }
+      renderPanel(st)
+      const total = nlist + trace.n2
+      stepCount.textContent = `${fmtInt(st.phase === 'done' ? total : st.idx + 1)} / ${fmtInt(total)}`
       scrub.value = String(Math.round(progress * 1000))
     }
-
-    const renderTopkPanel = () => {
-      const body = document.querySelector('#topk-body')
-      const tgt = trace.targetLL || (trace.targetId != null ? lonlat(trace.targetId) : null)
-      document.querySelector('#topk-ctx').textContent = `Query: ${trace.queryLabel}  ·  nprobe ${trace.nprobe} / ${nlist} cells`
-      body.innerHTML = ''
-      trace.topkRows.forEach((r, i) => {
-        const geo = tgt ? haversineKm(tgt, lonlat(r.id)) : null
-        const tr = document.createElement('tr')
-        tr.innerHTML = `<td>${i + 1}</td><td>${mediaUrls[r.id] || '#' + r.id}</td>` +
-          `<td class="dist">${Number.isFinite(r.dist) ? r.dist.toFixed(4) : '—'}</td>` +
-          `<td class="geo">${geo == null ? '—' : Math.round(geo)}</td>`
-        body.appendChild(tr)
-      })
+    // when a search ends, zoom out to show the query, the results and any missed city
+    const frameResults = () => {
+      if (!trace?.queryLL) return
+      const pts = [trace.queryLL, ...trace.topk.filter(t => t.rank >= 1).map(t => lonlat(t.id)), ...trace.missed.map(m => lonlat(m.id))].filter(Boolean)
+      const cam = fitPoints(pts, 8, 70)
+      if (cam) map.easeTo({ ...cam, duration: 1400 })
     }
 
-    // ---- animation loop ----------------------------------------------------
+    // ---- playback ---------------------------------------------------------------
     const tick = (ts) => {
       if (lastTs == null) lastTs = ts
-      const dt = (ts - lastTs) / 1000; lastTs = ts
+      const dt = Math.min(0.25, (ts - lastTs) / 1000); lastTs = ts
       if (playing && trace) {
-        const speed = parseFloat(speedEl.value) || 1
-        progress = Math.min(1, progress + dt * speed / 4.5)
+        if (!(camBlend && followPath)) progress = Math.min(1, progress + dt * speedMul / trace.T.total)
         renderFrame()
-        if (progress >= 1) { playing = false; playBtn.textContent = '↻ Replay' }
+        if (progress >= 1) { playing = false; setPlayIcon(); if (followPath) frameResults() }
       }
       if (playing) rafId = requestAnimationFrame(tick); else { rafId = null; lastTs = null }
     }
     const startLoop = () => { if (rafId == null && playing) { lastTs = null; rafId = requestAnimationFrame(tick) } }
-    playBtn.addEventListener('click', () => { if (!trace) return; if (progress >= 1) progress = 0; playing = !playing
-      playBtn.textContent = playing ? '⏸ Pause' : (progress >= 1 ? '↻ Replay' : '▶ Play'); if (playing) startLoop() })
-    scrub.addEventListener('input', () => { if (!trace) return; playing = false; playBtn.textContent = '▶ Play'; progress = (+scrub.value) / 1000; renderFrame() })
+    const togglePlay = () => {
+      if (!trace) return
+      if (progress >= 1) progress = 0
+      playing = !playing; setPlayIcon()
+      if (playing) startLoop()
+    }
+    const pause = () => { playing = false; setPlayIcon() }
+    const stepBy = (d) => {
+      if (!trace) return
+      pause()
+      const total = nlist + trace.n2, st = stateAt(progress)
+      const cur = st.phase === 'done' ? total - 1 : st.idx
+      const next = Math.max(0, Math.min(total - 1, cur + d))
+      progress = next >= total - 1 && d > 0 ? 1 : progressAtEvent(next)
+      renderFrame(); setPlayIcon()
+      if (followPath && progress >= 1) frameResults()
+      else if (followPath) map.easeTo({ ...camPose(stateAt(progress)), duration: 300 })
+    }
+    playBtn.addEventListener('click', togglePlay)
+    scrub.addEventListener('input', () => {
+      if (!trace) return
+      pause()
+      progress = (+scrub.value) / 1000; renderFrame(); setPlayIcon()
+      if (followPath && progress < 0.999) { camBlend = null; map.jumpTo(camPose(stateAt(progress))) }
+    })
+    document.querySelectorAll('#speed button').forEach(b => b.addEventListener('click', () => {
+      speedMul = parseFloat(b.dataset.s)
+      document.querySelectorAll('#speed button').forEach(x => x.classList.toggle('on', x === b))
+    }))
+    document.addEventListener('keydown', (e) => {
+      if ((e.target instanceof Element && e.target.closest('input, select, textarea, dialog')) || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === ' ') { e.preventDefault(); togglePlay() }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); stepBy(1) }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); stepBy(-1) }
+    })
 
     // ---- search ------------------------------------------------------------
-    const nprobeEl = document.querySelector('#nprobe'), nprobeVal = document.querySelector('#nprobe-val')
-    nprobeEl.addEventListener('input', () => { nprobeVal.textContent = nprobeEl.value })
-
-    const startTrace = (rec, targetId, queryLabel, targetLL) => {
-      const probed = rec.nprobeClusterIds.slice()
-      // distance per candidate id (from fine records) for the panel
-      const distById = {}; rec.fineSearchRecords.forEach(d => { if (!(d.id in distById)) distById[d.id] = d.distance })
-      trace = {
-        probed, nprobe: probed.length, targetId, targetLL, queryLabel,
-        topk: rec.topKVectorIds.slice(0, TOP_K),
-        topkRows: rec.topKVectorIds.slice(0, TOP_K).map(id => ({ id, dist: distById[id] })),
+    const nprobeSelect = $('#nprobe-select')
+    const nprobe = () => Math.min(nlist || 1, +nprobeSelect.value || 3)
+    const startTrace = (query, targetId, queryLabel, queryLL) => {
+      const r = searchIvf({ index, query, nprobe: nprobe(), k: TOP_K + 1 })
+      const events = r.events, n2 = r.checked
+      trace = { events, probed: r.probed, nprobe: r.probed.length, n2, targetId, queryLabel, queryLL }
+      trace.T = timesFor(nlist, n2)
+      trace.probedIds = r.probed.flatMap(c => members[c]).filter(id => lonlat(id))
+      trace.topk = rankRows(r.results.map(x => ({ id: x.id, dis: x.d })))
+      // running rank of each step-2 check in the top 10 so far (for the narration)
+      const best = []; trace.runRank = []
+      for (let i = nlist; i < events.length; i++) {
+        const e = events[i]
+        if (e.id !== targetId) { best.push(e); best.sort((a, b) => a.d - b.d || a.id - b.id); if (best.length > TOP_K) best.pop() }
+        const k = best.indexOf(e); trace.runRank.push(k >= 0 ? k + 1 : 0)
       }
-      clearMarkers()
-      const tll = targetLL || (targetId != null ? lonlat(targetId) : null)
-      if (tll) targetMarker = makeMarkerAt(tll, 'target', '#FFFFFF', `query: ${targetId != null ? (mediaUrls[targetId] || queryLabel) : queryLabel}`)
-      progress = 0; playing = true; lastTs = null; playBtn.textContent = '⏸ Pause'
-      renderTopkPanel(); renderFrame(); startLoop()
+      // exact top 10 over every city, to name what IVF missed
+      const all = []
+      for (let id = 0; id < vecOf.length; id++) if (vecOf[id] && id !== targetId) all.push([l2(vecOf[id], query), id])
+      all.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      trace.exactIds = all.slice(0, TOP_K).map(x => x[1])
+      const found = new Set(trace.topk.map(t => t.id))
+      const centreRank = new Map(r.coarse.slice().sort((a, b) => a.d - b.d || a.cluster - b.cluster).map((c, i) => [c.cluster, i + 1]))
+      trace.missed = trace.exactIds.map((id, i) => ({ id, exactRank: i + 1, cluster: clusterOf[id], clusterRank: centreRank.get(clusterOf[id]) }))
+        .filter(m => !found.has(m.id))
+      trace.needProbe = Math.max(trace.nprobe, ...trace.exactIds.map(id => centreRank.get(clusterOf[id])))
+      // camera: the query on a whole-globe view for step 1, then the chosen clusters for step 2
+      const q = queryLL
+      trace.pose1 = { center: q || HOME().center, zoom: HOME().zoom + 0.3 }
+      trace.pose2 = (onSphere() && q ? fitPoints([q, ...trace.probedIds.map(lonlat)], 6, 60) : null) || trace.pose1
+      window.__trace = trace
+
+      clearCityMarkers()
+      if (queryLL && !fromMe) targetMarker = makeMarkerAt(queryLL, 'target', 'var(--query)', targetId != null ? shortName(targetId) : '')
+      progress = 0; playing = true; lastTs = null; lastPanelKey = ''; lastMapKey = ''; setPlayIcon()
+      updatePadding()
+      if (followPath) startCamBlend(900); else camBlend = null
+      $('#locate-btn').classList.toggle('on', fromMe); fromMe = false
+      setLoading(null)
+      prevTopIds = new Set(); renderFrame(); startLoop()
+      updatePadding()
     }
-    const searchParams = () => ({ nprobe: +nprobeEl.value, k: TOP_K })
-    const runByTargetId = async (id) => {
+    let wordToId = {}, shortToId = {}, lastRun = null
+    const runByTargetId = (id) => {
       lastRun = { type: 'id', id }
-      const target = await feder.federIndex.getVectorById(id)
-      const rec = await feder.federIndex.getSearchRecords(target, searchParams())
-      startTrace(rec, id, mediaUrls[id] || `#${id}`, lonlat(id))
-      const qi = document.querySelector('#query-input'); if (qi) qi.value = mediaUrls[id] || ''
-      setStatus(`[${sourceKind()}] IVF from "${mediaUrls[id]}" — ${rec.nprobeClusterIds.length}/${nlist} cells.`)
+      startTrace(Array.from(vecOf[id]), id, cityName(id).split(',')[0], lonlat(id))
+      $('#query-input').value = mediaUrls[id] || ''
     }
-    const runByVector = async (vector, label, targetLL) => {
-      lastRun = { type: 'vector', vector, label, targetLL }
-      const rec = await feder.federIndex.getSearchRecords(vector, searchParams())
-      startTrace(rec, null, label, targetLL)
-      setStatus(`[${sourceKind()}] IVF for "${label}" — ${rec.nprobeClusterIds.length}/${nlist} cells.`)
-    }
-    const runByLatLon = async (lat, lon) => {
+    const runByLatLon = (lat, lon) => {
       lastRun = { type: 'latlon', lat, lon }
-      const rec = await feder.federIndex.getSearchRecords(latLonToXyz(lat, lon), searchParams())
-      startTrace(rec, null, `(${lat.toFixed(3)}, ${lon.toFixed(3)})`, [lon, lat])
-      const qi = document.querySelector('#query-input'); if (qi) qi.value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`
-      setStatus(`[geo] IVF from (${lat.toFixed(3)}, ${lon.toFixed(3)}) — ${rec.nprobeClusterIds.length}/${nlist} cells.`)
+      startTrace(latLonToXyz(lat, lon), null, `${lat.toFixed(2)}, ${lon.toFixed(2)}`, [lon, lat])
+      $('#query-input').value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`
     }
-    const rerunLast = async () => {
-      if (lastRun?.type === 'id') return runByTargetId(lastRun.id)
-      if (lastRun?.type === 'latlon' && isGeoLike()) return runByLatLon(lastRun.lat, lastRun.lon)
-      if (lastRun?.type === 'vector' && sourceKind() === 'mxbai') return runByVector(lastRun.vector, lastRun.label, lastRun.targetLL)
-      return runByTargetId(Math.floor(Math.random() * mediaUrls.length))
-    }
-    nprobeEl.addEventListener('change', () => { if (trace) rerunLast() })
+    const runByVector = (vector, label) => { lastRun = { type: 'vector', vector, label }; startTrace(vector, null, label, null) }
+    window.__runId = (id) => runByTargetId(id)   // debug hook
+    window.__city = (id) => [cityName(id), lonlat(id)]
+    window.__advance = (p, dt) => Math.min(1, p + dt / trace.T.total)
+    window.__state = () => stateAt(progress)
 
-    const runQuery = async () => {
-      const q = document.querySelector('#query-input').value.trim(); if (!q) return
-      if (isGeoLike()) {
-        const ll = parseLatLon(q); if (ll) return runByLatLon(ll[1], ll[0])
-        const cid = wordToId[q.toLowerCase()]; if (cid != null) return runByTargetId(cid)
-        return setStatus('Geographic: enter "lat, lon", a city, or click the map.', true)
+    // forgiving city lookup and search-box suggestions (same as the HNSW page)
+    const norm = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+    let normNames = []
+    const suggestEl = $('#suggest')
+    const hideSuggest = () => { suggestEl.hidden = true; suggestEl.innerHTML = ''; $('#query-input').setAttribute('aria-expanded', 'false') }
+    const showSuggest = (raw) => {
+      const q = norm(raw)
+      if (!q || /^[-+\d.]/.test(q)) { hideSuggest(); return }
+      const starts = [], has = [], whole = q.includes(',')
+      for (let id = 0; id < normNames.length && starts.length < 8; id++) {
+        const full = normNames[id]; if (!full) continue
+        const n = whole ? full : full.slice(0, (full.indexOf(',') + 1 || full.length + 1) - 1)
+        if (n.startsWith(q)) starts.push(id); else if (has.length < 8 && n.includes(q)) has.push(id)
       }
-      const id = wordToId[q.toLowerCase()]; if (id != null) return runByTargetId(id)
-      const url = document.querySelector('#embed-url').value.trim()
-      try { setStatus(`Embedding "${q}"…`)
-        const d = await (await fetch(`${url}/embed`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: q }) })).json()
-        if (!d.ok) throw new Error(d.error || 'embed failed')
-        await runByVector(d.embeddings[0], q + ' (free text)', null)
-      } catch (e) { setStatus(`Not an indexed city and embed server unavailable: ${e.message}`, true) }
+      const ids = starts.concat(has).slice(0, 8)
+      if (!ids.length) { hideSuggest(); return }
+      suggestEl.innerHTML = ids.map(id => { const name = mediaUrls[id], k = name.indexOf(', ')
+        return `<li role="option" data-id="${id}">${esc(k < 0 ? name : name.slice(0, k))}<span class="rest">${k < 0 ? '' : esc(name.slice(k))}</span></li>` }).join('')
+      suggestEl.style.width = $('#query-input').offsetWidth + 'px'
+      suggestEl.hidden = false; $('#query-input').setAttribute('aria-expanded', 'true')
     }
-    document.querySelector('#run-btn').addEventListener('click', runQuery)
-    document.querySelector('#query-input').addEventListener('keydown', e => { if (e.key === 'Enter') runQuery() })
-    document.querySelector('#random-btn').addEventListener('click', () => runByTargetId(Math.floor(Math.random() * mediaUrls.length)))
-
-    const nearestCityId = (lat, lon) => { let b = -1, bk = Infinity
-      for (let i = 0; i < geoCoords.length; i++) { const g = geoCoords[i]; if (!g) continue
-        const km = haversineKm([lon, lat], [g.lon, g.lat]); if (km < bk) { bk = km; b = i } }
-      return b >= 0 ? b : null }
-    map.on('click', (e) => { if (!feder) return; const { lat, lng } = e.lngLat
-      if (isGeoLike()) return runByLatLon(lat, lng)
-      const id = nearestCityId(lat, lng); if (id != null) runByTargetId(id) })
-
-    const applySourceUi = () => {
-      document.querySelector('#query-input').placeholder = isGeoLike()
-        ? 'lat, lon  ·  or city  ·  or click the map' : 'city / free text  ·  or click (snaps to nearest)'
-      map.getCanvas().style.cursor = 'crosshair'
+    const pickSuggest = (id) => { $('#query-input').value = mediaUrls[id]; hideSuggest(); $('#query-input').blur(); runByTargetId(id) }
+    const findCity = (q) => {
+      const nq = norm(q)
+      if (wordToId[nq] != null) return wordToId[nq]
+      const parts = nq.split(',').map(x => x.trim()).filter(Boolean)
+      const cands = shortToId[parts[0]]
+      if (!cands) return null
+      if (parts.length === 1) return cands[0]
+      const want = parts.slice(1)
+      return cands.find(id => { const n = norm(mediaUrls[id]); return want.every(w => n.includes(w)) }) ?? null
     }
-
-    // ---- load --------------------------------------------------------------
-    const loadIndex = async (file) => {
-      setStatus(`Loading index "${file}"…`)
-      let blobUrl = null
-      try { blobUrl = await fetchWithProgress(file) }
-      catch (e) { feder = null; dlBar.style.display = 'none'; setStatus(`Index "${file}" not available.`, true); return }
+    const nearestCityId = (lat, lon) => {
+      let best = -1, bestKm = Infinity
+      for (let i = 0; i < geoCoords.length; i++) {
+        const g = geoCoords[i]; if (!g || !vecOf[i]) continue
+        const km = haversineKm([lon, lat], [g.lon, g.lat]); if (km < bestKm) { bestKm = km; best = i }
+      }
+      return best >= 0 ? { id: best, km: bestKm } : null
+    }
+    const runQuery = async () => {
+      const q = $('#query-input').value.trim()
+      if (!q || !index) return
+      setStatus('')
+      const ll = parseLatLon(q)
+      if (ll && sourceKind() === 'geo') return runByLatLon(ll[1], ll[0])
+      const id = findCity(q)
+      if (id != null && vecOf[id]) return runByTargetId(id)
+      if (ll) { const hit = nearestCityId(ll[1], ll[0]); if (hit) return runByTargetId(hit.id) }
+      if (sourceKind() !== 'mxbai' || !DEV) { setStatus(`No city called "${q}" in this dataset. Pick one from the list, type "lat, lon", or click the globe.`, true); return }
       try {
-        feder = new Feder({ filePath: blobUrl, source: 'faiss' })
-        await feder.initFederPromise
+        setStatus(`Embedding "${q}"…`)
+        const d = await (await fetch(`${$('#embed-url').value.trim()}/embed`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: q }) })).json()
+        if (!d.ok) throw new Error(d.error || 'embed failed')
+        setStatus(''); runByVector(d.embeddings[0], `"${q}"`)
+      } catch (err) { setStatus(`Not an indexed city and embed server unavailable: ${err.message}`, true) }
+    }
+    const rerunLast = () => {
+      if (lastRun?.type === 'id' && vecOf[lastRun.id]) return runByTargetId(lastRun.id)
+      if (lastRun?.type === 'latlon' && sourceKind() === 'geo') return runByLatLon(lastRun.lat, lastRun.lon)
+      if (lastRun?.type === 'vector' && sourceKind() === 'mxbai') return runByVector(lastRun.vector, lastRun.label)
+      if (lastRun?.type === 'latlon' || lastRun?.type === 'near') { const hit = nearestCityId(lastRun.lat, lastRun.lon); if (hit) return runByTargetId(hit.id) }
+      return runByTargetId(randomCity())
+    }
+    const randomCity = () => { for (;;) { const id = Math.floor(Math.random() * mediaUrls.length); if (vecOf[id] && lonlat(id)) return id } }
+    nprobeSelect.addEventListener('change', () => { if (index) rerunLast() })
+
+    // ---- loading -----------------------------------------------------------
+    const dlBar = $('#dl-bar'), dlFill = $('#dl-fill')
+    const mb = (b) => (b / 1048576).toFixed(0)
+    const fetchWithProgress = async (url) => {
+      dlBar.style.display = 'block'; dlFill.style.width = '0%'
+      const resp = await fetch(/^https?:/.test(url) ? url : `${url}?v=${IVF_FILES_V}`)
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+      const total = +(resp.headers.get('content-length') || 0)
+      if (!resp.body) return resp.arrayBuffer()
+      const reader = resp.body.getReader(), chunks = []; let got = 0
+      for (;;) {
+        const { done, value } = await reader.read(); if (done) break
+        chunks.push(value); got += value.length
+        dlFill.style.width = (total ? Math.round(100 * got / total) : 0) + '%'
+        if (total > 4e6) setStatus(`Downloading the index… ${Math.round(100 * got / total)}% of ${mb(total)} MB`)
+      }
+      const out = new Uint8Array(got); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length }
+      return out.buffer
+    }
+    const rebuildCities = () => {
+      if (!map.getSource('all-cities')) return
+      cityCount = vecOf.filter(Boolean).length
+      map.getSource('all-cities').setData(fc(geoCoords.map((g, i) => g && vecOf[i] ? cityFeature(i) : null).filter(Boolean)))
+      map.getSource('centres').setData(fc(centreLL.map((ll, c) => pt(ll, { c, col: cellColor[c] }))))
+      const reg = buildRegions()
+      map.getSource('regions').setData(fc(reg.fills)); map.getSource('region-lines').setData(fc(reg.lines))
+      setRegionLook('centres')
+      $('#help-nlist').textContent = fmtInt(nlist)
+      for (const o of nprobeSelect.options) o.textContent = `${o.value} of ${fmtInt(nlist)} clusters`
+    }
+    const loadIndex = async (file) => {
+      if (!file) { setStatus(`No ${SOURCE_NAMES[sourceKind()]} index for this dataset.`, true); return }
+      setStatus(`Loading the ${SOURCE_NAMES[sourceKind()]} index…`)
+      let buf
+      try { buf = await fetchWithProgress(file) }
+      catch (err) { index = null; dlBar.style.display = 'none'; setLoading(null); setStatus(`Couldn't load the ${SOURCE_NAMES[sourceKind()]} index (${err.message}).`, true); return }
+      try {
+        setStatus('Reading the clusters…')
+        index = new FederIndex('faiss', buf).index
         readClusters()
-      } catch (e) { feder = null; setStatus(`Failed to load "${file}": ${e.message}`, true); return }
-      finally { if (blobUrl) URL.revokeObjectURL(blobUrl); dlBar.style.display = 'none' }
-      rebuildStatic()
-      await rerunLast()
+      } catch (err) { index = null; setLoading(null); setStatus(`Couldn't read the index: ${err.message}`, true); return }
+      finally { dlBar.style.display = 'none' }
+      window.__index = index
+      rebuildCities(); setStatus('')
+      rerunLast()
     }
     const loadDataset = async (key) => {
-      const ds = DATASETS[key]; setStatus(`Loading dataset "${ds.label}"…`)
+      const ds = DATASETS[key]
+      const carry = trace?.queryLL ? { type: lastRun?.type === 'latlon' ? 'latlon' : 'near', lat: trace.queryLL[1], lon: trace.queryLL[0] } : null
+      playing = false; trace = null; camBlend = null; setPlayIcon()
+      setStatus(`Loading ${ds.label}…`)
       const mod = await import(`${ds.words}?ts=${Date.now()}`)
       mediaUrls = mod.mediaUrls || mod.default || []; geoCoords = mod.geoCoords || []
-      wordToId = {}; const dl = document.querySelector('#query-list'); dl.innerHTML = ''
-      const frag = document.createDocumentFragment()
-      mediaUrls.forEach((name, id) => { wordToId[String(name).toLowerCase()] = id; if (id < 3000) { const o = document.createElement('option'); o.value = name; frag.appendChild(o) } })
-      dl.appendChild(frag); lastRun = null
+      wordToId = {}; shortToId = {}; normNames = []
+      mediaUrls.forEach((name, id) => {
+        const n = norm(name), sn = n.split(',')[0].trim()
+        wordToId[n] = id; (shortToId[sn] ||= []).push(id); normNames[id] = n
+      })
+      hideSuggest()
+      lastRun = carry
       await loadIndex(activeIndexFile())
     }
-    sourceSelect.addEventListener('change', () => { applySourceUi(); loadIndex(activeIndexFile()) })
-    datasetSelect.addEventListener('change', () => loadDataset(datasetSelect.value))
+    const applySourceUi = () => {
+      $('#query-input').placeholder = sourceKind() === 'geo' ? 'city name, or lat, lon' : DEV && sourceKind() === 'mxbai' ? 'city name, or free text' : 'city name'
+      $('#legend-cells').hidden = !onSphere(); $('#legend-centre').hidden = !onSphere()
+      $('#regions-wrap').hidden = sourceKind() !== 'geo'
+      map.getCanvas().style.cursor = 'crosshair'
+    }
+    const shortLabel = (t) => t.replace(/\s*\(.*\)\s*$/, '').replace(/ world/, '')
+    const applyOptionLabels = () => {
+      for (const o of document.querySelectorAll('#dataset-select option, #source-select option')) {
+        o.dataset.full ??= o.textContent
+        o.textContent = isMobile() ? shortLabel(o.dataset.full) : o.dataset.full
+      }
+    }
+    applyOptionLabels()
+    window.matchMedia('(max-width: 760px)').addEventListener('change', applyOptionLabels)
+    const datasetWith = (src) => [...datasetSelect.options].map(o => o.value).find(v => DATASETS[v]?.[src])
+    sourceSelect.addEventListener('change', async () => {
+      applySourceUi()
+      if (!activeIndexFile()) {
+        const alt = datasetWith(sourceKind())
+        if (alt) { datasetSelect.value = alt; await loadDataset(alt); setStatus(`Switched to ${DATASETS[alt].label}, the dataset with ${SOURCE_NAMES[sourceKind()]} vectors.`); return }
+      }
+      loadIndex(activeIndexFile())
+    })
+    datasetSelect.addEventListener('change', () => {
+      if (!activeDataset()[sourceKind()]) { sourceSelect.value = 'geo'; applySourceUi() }
+      loadDataset(datasetSelect.value)
+    })
 
-    document.querySelector('#proj-btn').addEventListener('click', () => { isGlobe = !isGlobe
-      map.setProjection({ type: isGlobe ? 'globe' : 'mercator' })
-      document.querySelector('#proj-btn').textContent = isGlobe ? '🗺 Flat (2D)' : '🌐 Globe (3D)' })
-    document.querySelector('#reset-view-btn').addEventListener('click', () => map.flyTo({ center: [10, 25], zoom: 1.4, duration: 600 }))
-
-    // collapsible panel (mobile)
-    const panel = document.querySelector('#panel'), panelToggle = document.querySelector('#panel-toggle')
-    const isMobile = () => window.matchMedia('(max-width: 760px)').matches
-    const setPanelCollapsed = (c) => { panel.classList.toggle('collapsed', c)
-      panelToggle.textContent = c ? '▴  IVF results — tap to expand' : '▾  tap to hide' }
+    // ---- panel sheet, clicks, buttons ---------------------------------------------
+    const panel = $('#panel'), panelToggle = $('#panel-toggle')
+    const setPanelCollapsed = (c) => {
+      panel.classList.toggle('collapsed', c)
+      panelToggle.querySelector('.chev').textContent = c ? '▴' : '▾'
+      requestAnimationFrame(updatePadding)
+    }
     panelToggle.addEventListener('click', () => setPanelCollapsed(!panel.classList.contains('collapsed')))
     setPanelCollapsed(isMobile())
+    window.matchMedia('(max-width: 760px)').addEventListener('change', (m) => setPanelCollapsed(m.matches))
+    window.addEventListener('resize', () => requestAnimationFrame(updatePadding))
 
+    // click the globe: the geographic source searches that exact point; the others search
+    // from the nearest city (they can't turn a coordinate into a vector)
+    map.on('click', (e) => {
+      if (!index) return
+      setStatus('')
+      const { lat, lng } = e.lngLat
+      if (sourceKind() === 'geo') return runByLatLon(lat, lng)
+      const hit = nearestCityId(lat, lng)
+      if (hit) runByTargetId(hit.id); else setStatus('No indexed city near that point.', true)
+    })
+    $('#run-btn').addEventListener('click', runQuery)
+    $('#query-input').addEventListener('keydown', e => {
+      const items = [...suggestEl.children], on = items.findIndex(li => li.classList.contains('on'))
+      if (!suggestEl.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault()
+        const next = (on + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+        items.forEach((li, i) => li.classList.toggle('on', i === next)); items[next]?.scrollIntoView({ block: 'nearest' })
+        return
+      }
+      if (e.key === 'Escape') { hideSuggest(); return }
+      if (e.key === 'Enter') { if (!suggestEl.hidden && on >= 0) pickSuggest(+items[on].dataset.id); else { hideSuggest(); runQuery() } }
+    })
+    $('#query-input').addEventListener('input', e => showSuggest(e.target.value))
+    $('#query-input').addEventListener('blur', () => setTimeout(hideSuggest, 150))
+    suggestEl.addEventListener('pointerdown', e => { const li = e.target.closest('li'); if (!li) return; e.preventDefault(); pickSuggest(+li.dataset.id) })
+    $('#query-input').addEventListener('focus', e => e.target.select())
+    $('#random-btn').addEventListener('click', () => { if (index) { setStatus(''); runByTargetId(randomCity()) } })
+    const locateBtn = $('#locate-btn')
+    let meMarker = null
+    const locateErr = (msg) => {
+      locateBtn.classList.remove('busy'); locateBtn.classList.add('err'); setStatus(msg, true)
+      setTimeout(() => locateBtn.classList.remove('err'), 2500)
+    }
+    locateBtn.addEventListener('click', () => {
+      if (!index || locateBtn.classList.contains('busy')) return
+      if (!navigator.geolocation) return locateErr('Your browser does not share location.')
+      locateBtn.classList.remove('err'); locateBtn.classList.add('busy')
+      setStatus('Waiting for your location…')
+      navigator.geolocation.getCurrentPosition(
+        (pos) => { const { latitude, longitude } = pos.coords
+          locateBtn.classList.remove('busy'); setStatus('')
+          if (!meMarker) { const el = document.createElement('div'); el.className = 'me-dot'; meMarker = new maplibregl.Marker({ element: el }) }
+          meMarker.setLngLat([longitude, latitude]).addTo(map)
+          followPath = true; $('#follow-path').checked = true
+          fromMe = true
+          if (sourceKind() === 'geo') runByLatLon(latitude, longitude)
+          else { const hit = nearestCityId(latitude, longitude); if (hit) runByTargetId(hit.id) } },
+        (err) => locateErr(err.code === 1 ? 'Location is blocked. Allow it for this site in your browser, then try again.' : `Couldn't get your location: ${err.message}`),
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 })
+    })
+    $('#embed-connect-btn').addEventListener('click', async () => {
+      const url = $('#embed-url').value.trim()
+      try { const d = await (await fetch(`${url}/health`)).json(); setStatus(d.ok ? `Embed server connected (${d.model}).` : 'Embed server error.', !d.ok) }
+      catch { setStatus('Embed server not reachable.', true) }
+    })
+
+    // ---- light / dark theme --------------------------------------------------
+    const applyMapTheme = () => {
+      const t = theme(), set = (id, k, v) => { if (map.getLayer(id)) map.setPaintProperty(id, k, v) }
+      set('bg', 'background-color', t.ocean); set('country-fill', 'fill-color', t.land); set('country-line', 'line-color', t.border)
+      set('all-cities', 'circle-color', cityColorExpr()); set('probed-cities', 'circle-color', cityColorExpr()); set('checked', 'circle-color', cityColorExpr())
+      set('checked', 'circle-stroke-color', t.stroke)
+      set('centres', 'circle-color', t.centre); set('centres', 'circle-stroke-color', t.stroke)
+      set('centre-pick', 'circle-color', cellExpr()); set('centre-pick', 'circle-stroke-color', t.centre)
+      set('edge', 'line-color', t.checkLine)
+      set('glow', 'circle-color', t.check); set('glow-core', 'circle-color', t.check); set('glow-core', 'circle-stroke-color', t.checkRing); set('glow-core', 'circle-stroke-width', t.checkRingW)
+      set('missed', 'circle-stroke-color', hotColor())
+      set('regions', 'fill-color', cellExpr()); set('region-lines', 'line-color', regionLineColor())
+      setRegionLook(trace ? stateAt(progress).phase : 'centres')
+      if (trace) { setPhaseLook(stateAt(progress).phase); lastPanelKey = ''; lastMapKey = ''; renderFrame() }
+    }
+    const syncThemeBtn = () => {
+      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
+      $('#theme-btn').setAttribute('aria-label', `Switch to ${next} theme`); $('#theme-btn').title = `Switch to ${next} theme`
+    }
+    $('#theme-btn').addEventListener('click', () => {
+      const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
+      document.documentElement.dataset.theme = t
+      try { localStorage.setItem('hnsw-theme', t) } catch (e) {}
+      syncThemeBtn(); applyMapTheme()
+    })
+    syncThemeBtn()
+    $('#proj-btn').addEventListener('click', () => {
+      isGlobe = !isGlobe
+      map.setProjection({ type: isGlobe ? 'globe' : 'mercator' })
+      $('#proj-btn').textContent = isGlobe ? 'Flat map' : 'Globe'
+    })
+    $('#reset-view-btn').addEventListener('click', () => { followPath = false; $('#follow-path').checked = false; map.flyTo({ ...HOME(), duration: 600 }) })
+    $('#regions-toggle').addEventListener('change', (e) => { showRegions = e.target.checked; setRegionLook(trace ? stateAt(progress).phase : 'centres') })
+    $('#follow-path').addEventListener('change', (e) => {
+      followPath = e.target.checked
+      if (!followPath || !trace) { camBlend = null; return }
+      if (playing) { startCamBlend(700); startLoop() }
+      else if (progress >= 1) frameResults()
+      else map.easeTo({ ...camPose(stateAt(progress)), duration: 700 })
+    })
+    map.on('dragstart', (e) => { if (e.originalEvent && followPath && playing) { followPath = false; $('#follow-path').checked = false } })
+
+    const help = $('#help')
+    let resumeAfterHelp = false
+    $('#help-btn').addEventListener('click', () => { resumeAfterHelp = playing; if (playing) pause(); help.showModal() })
+    help.addEventListener('close', () => { if (resumeAfterHelp) togglePlay() })
+    $('#help-close').addEventListener('click', () => help.close())
+    $('#help-x').addEventListener('click', () => help.close())
+    help.addEventListener('click', (e) => { if (e.target === help) help.close() })
+
+    // ---- boot --------------------------------------------------------------
     map.on('load', async () => {
       map.setProjection({ type: 'globe' })
+      updatePadding()
+      // world borders; rings that cross the 180° line are unwrapped (see the HNSW page)
       const topo = await fetch('./vendor/countries-110m.json').then(r => r.json())
       const land = topojson.feature(topo, topo.objects.countries)
+      const borderLines = []
+      const unwrap = (ring) => {
+        for (let i = 1; i < ring.length; i++) {
+          while (ring[i][0] - ring[i - 1][0] > 180) ring[i][0] -= 360
+          while (ring[i][0] - ring[i - 1][0] < -180) ring[i][0] += 360
+        }
+        const first = ring[0], last = ring[ring.length - 1]
+        borderLines.push(ring.map((c) => c.slice()))
+        if (Math.abs(last[0] - first[0]) > 180) { const pole = first[1] < 0 ? -90 : 90; ring.push([last[0], pole], [first[0], pole], [first[0], first[1]]) }
+      }
+      land.features.forEach((f) => { const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates; polys.forEach((p) => p.forEach(unwrap)) })
       map.addSource('countries', { type: 'geojson', data: land })
-      map.addLayer({ id: 'country-fill', type: 'fill', source: 'countries', paint: { 'fill-color': '#0e1830' } })
-      map.addLayer({ id: 'country-line', type: 'line', source: 'countries', paint: { 'line-color': '#243a63', 'line-width': 0.5 } })
+      map.addLayer({ id: 'country-fill', type: 'fill', source: 'countries', paint: { 'fill-color': theme().land, 'fill-opacity': 1 } })
+      map.addSource('borders', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: borderLines } } })
+      map.addLayer({ id: 'country-line', type: 'line', source: 'borders', paint: { 'line-color': theme().border, 'line-width': 0.6 } })
 
-      map.addSource('cities', { type: 'geojson', data: fc([]) })
-      map.addLayer({ id: 'cities', type: 'circle', source: 'cities',
-        paint: { 'circle-radius': 1.6, 'circle-color': ['get', 'color'], 'circle-opacity': 0.4 } })
-      map.addSource('active', { type: 'geojson', data: fc([]) })
-      map.addLayer({ id: 'active', type: 'circle', source: 'active',
-        paint: { 'circle-radius': 2.1, 'circle-color': ['get', 'color'], 'circle-opacity': 0.7 } })
-      map.addSource('probe-lines', { type: 'geojson', data: fc([]) })
-      map.addLayer({ id: 'probe-lines', type: 'line', source: 'probe-lines',
-        paint: { 'line-color': '#FFC247', 'line-width': 1, 'line-opacity': 0.5 } })
-      // centroids = the coarse anchors (IVF analog of HNSW upper-level hubs):
-      // prominent by default; probed ones get an amber ring on query.
-      map.addSource('centroids', { type: 'geojson', data: fc([]) })
-      map.addLayer({ id: 'centroids', type: 'circle', source: 'centroids',
-        paint: { 'circle-radius': 4, 'circle-color': '#e7f0ff', 'circle-opacity': 0.9,
-          'circle-stroke-color': '#0a1530', 'circle-stroke-width': 1.2 } })
-      map.addSource('probed-centroids', { type: 'geojson', data: fc([]) })
-      map.addLayer({ id: 'probed-centroids', type: 'circle', source: 'probed-centroids',
-        paint: { 'circle-radius': 6.5, 'circle-color': '#FFFFFF', 'circle-stroke-color': '#FFC247', 'circle-stroke-width': 2.5 } })
+      const src = (id) => map.addSource(id, { type: 'geojson', data: fc([]) })
+      // cluster regions (off until the Regions box is ticked); no antialiasing, so the pieces of one region show no seams
+      // tolerance 0: geojson-vt's default simplification moves shared edges apart and leaves hairline gaps
+      map.addSource('regions', { type: 'geojson', data: fc([]), tolerance: 0 })
+      map.addLayer({ id: 'regions', type: 'fill', source: 'regions', layout: { visibility: 'none' },
+        paint: { 'fill-color': cellExpr(), 'fill-opacity': REGION_OP(), 'fill-antialias': false } })
+      map.addSource('region-lines', { type: 'geojson', data: fc([]), tolerance: 0 })
+      map.addLayer({ id: 'region-lines', type: 'line', source: 'region-lines', layout: { visibility: 'none' },
+        paint: { 'line-color': regionLineColor(), 'line-width': 0.9, 'line-opacity': 0.45 } })
+      // every city, coloured by cluster; fades once step 1 has picked the clusters
+      src('all-cities')
+      map.addLayer({ id: 'all-cities', type: 'circle', source: 'all-cities',
+        paint: { 'circle-radius': 1.5, 'circle-color': cityColorExpr(), 'circle-opacity': theme().cityOp } })
+      // the cities of the chosen clusters, full strength
+      src('probed-cities')
+      map.addLayer({ id: 'probed-cities', type: 'circle', source: 'probed-cities',
+        paint: { 'circle-radius': 1.8, 'circle-color': cityColorExpr(), 'circle-opacity': 0.75 } })
+      // cities already checked in step 2
+      src('checked')
+      map.addLayer({ id: 'checked', type: 'circle', source: 'checked',
+        paint: { 'circle-radius': 2.6, 'circle-color': cityColorExpr(), 'circle-opacity': 1, 'circle-stroke-color': theme().stroke, 'circle-stroke-width': 0.4 } })
+      // query -> what is being compared
+      src('edge')
+      map.addLayer({ id: 'edge', type: 'line', source: 'edge', paint: { 'line-color': theme().checkLine, 'line-width': 1, 'line-opacity': 0.5 } })
+      // cluster centres, and the closest ones ringed
+      src('centres')
+      map.addLayer({ id: 'centres', type: 'circle', source: 'centres',
+        paint: { 'circle-radius': 3.2, 'circle-color': theme().centre, 'circle-opacity': 0.95, 'circle-stroke-color': theme().stroke, 'circle-stroke-width': 1 } })
+      src('centre-pick')
+      map.addLayer({ id: 'centre-pick', type: 'circle', source: 'centre-pick',
+        paint: { 'circle-radius': 6.5, 'circle-color': cellExpr(), 'circle-stroke-color': theme().centre, 'circle-stroke-width': 2.2 } })
+      // distance checks glow and fade
+      src('glow')
+      map.addLayer({ id: 'glow', type: 'circle', source: 'glow',
+        paint: { 'circle-radius': ['+', 4, ['*', 11, ['get', 'g']]], 'circle-color': theme().check, 'circle-opacity': ['*', 0.5, ['get', 'g']], 'circle-blur': 1 } })
+      map.addLayer({ id: 'glow-core', type: 'circle', source: 'glow',
+        paint: { 'circle-radius': ['+', 1.8, ['*', 2.6, ['get', 'g']]], 'circle-color': theme().check,
+          'circle-stroke-color': theme().checkRing, 'circle-stroke-width': theme().checkRingW, 'circle-opacity': ['+', 0.4, ['*', 0.6, ['get', 'g']]] } })
+      // true neighbours IVF never checked
+      src('missed')
+      map.addLayer({ id: 'missed', type: 'circle', source: 'missed',
+        paint: { 'circle-radius': 7, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': hotColor(), 'circle-stroke-width': 2 } })
 
-      // hover tooltip: city name + its cell
-      const hov = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'hov-popup' })
+      // hover: a city and its cluster, or a centre
+      const hoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: 'hov-popup' })
       map.on('mousemove', (e) => {
-        // centroids first (they sit on top and are the anchors)
-        const f = map.queryRenderedFeatures(e.point, { layers: ['probed-centroids', 'centroids', 'active', 'cities'] })[0]
-        if (!f) { hov.remove(); map.getCanvas().style.cursor = 'crosshair'; return }
+        const f = map.queryRenderedFeatures(e.point, { layers: ['centre-pick', 'centres', 'missed', 'checked', 'probed-cities', 'all-cities'] })[0]
+        if (!f) { hoverPopup.remove(); map.getCanvas().style.cursor = 'crosshair'; return }
         map.getCanvas().style.cursor = 'pointer'
-        if (f.properties.cid !== undefined) {
-          const cid = f.properties.cid
-          hov.setLngLat(e.lngLat).setHTML(`centroid · cluster <span class="cell">#${cid}</span><br><span style="color:#8aa0c6">${clusterSizes[cid] || 0} cities · not a real place</span>`).addTo(map)
+        const p = f.properties
+        if (p.id == null) {
+          hoverPopup.setLngLat(e.lngLat).setHTML(`<b>Centre of the cluster ${centreName(p.c)}</b><br>${plural(members[p.c].length, 'city', 'cities')}. A centre is the average of its cities, not a city.`).addTo(map)
         } else {
-          hov.setLngLat(e.lngLat).setHTML(`<b>${mediaUrls[f.properties.id] || '#' + f.properties.id}</b><br>cluster <span class="cell">#${f.properties.c}</span>`).addTo(map)
+          const c = clusterOf[p.id]
+          hoverPopup.setLngLat(e.lngLat).setHTML(`<b>${esc(cityName(p.id))}</b><br>in the cluster ${centreName(c)}, ${plural(members[c].length, 'city', 'cities')}` +
+            (trace?.missed.some(m => m.id === p.id) ? '<br>Missed: its cluster was not searched.' : '')).addTo(map)
         }
       })
+      map.on('mouseout', () => hoverPopup.remove())
 
       applySourceUi()
       await loadDataset(datasetSelect.value)

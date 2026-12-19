@@ -25,9 +25,9 @@ CFG = {
         "navlinks": [("IVF →", "../ivf/"), ("← Lab", "/lab")],
     },
     "ivf": {
-        "dataset": [("8000", "Geonames 8k")],
+        "dataset": [("demo10000", "10k world cities"), ("8000", "8k world cities")],
         "source": [("geo", "Geographic (lat/long)"), ("mxbai", "Embedding (mxbai)")],
-        "navlinks": [("← HNSW", "../hnsw/")],
+        "navlinks": [("← HNSW", "../hnsw/"), ("← Lab", "/lab")],
     },
     "slime": {
         "dataset": None,     # slime has no dataset/source dropdowns
