@@ -1,0 +1,134 @@
+diff --git a/lib/segment/src/index/hnsw_index/graph_layers.rs b/lib/segment/src/index/hnsw_index/graph_layers.rs
+index cfa961ad8..8caeaf96d 100644
+--- a/lib/segment/src/index/hnsw_index/graph_layers.rs
++++ b/lib/segment/src/index/hnsw_index/graph_layers.rs
+@@ -25,6 +25,8 @@
+ //! [inline storage]: crate::types::HnswConfig::inline_storage
+ 
+ use std::borrow::Cow;
++#[cfg(test)]
++use std::cell::RefCell;
+ use std::cmp::max;
+ use std::ops::ControlFlow;
+ use std::path::{Path, PathBuf};
+@@ -56,6 +58,40 @@ pub const HNSW_LINKS_FILE: &str = "links.bin";
+ pub const COMPRESSED_HNSW_LINKS_FILE: &str = "links_compressed.bin";
+ pub const COMPRESSED_WITH_VECTORS_HNSW_LINKS_FILE: &str = "links_comp_vec.bin";
+ 
++#[cfg(test)]
++#[derive(Clone, Debug, Serialize)]
++pub(crate) struct SearchTraceEvent {
++    pub kind: &'static str,
++    pub source: Option<PointOffsetType>,
++    pub target: PointOffsetType,
++    pub level: usize,
++    pub score: f32,
++}
++
++#[cfg(test)]
++thread_local! {
++    static SEARCH_TRACE: RefCell<Option<Vec<SearchTraceEvent>>> = const { RefCell::new(None) };
++}
++
++#[cfg(test)]
++pub(crate) fn begin_search_trace() {
++    SEARCH_TRACE.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
++}
++
++#[cfg(test)]
++pub(crate) fn take_search_trace() -> Vec<SearchTraceEvent> {
++    SEARCH_TRACE.with(|trace| trace.borrow_mut().take().unwrap_or_default())
++}
++
++#[cfg(test)]
++fn record_search_trace(event: SearchTraceEvent) {
++    SEARCH_TRACE.with(|trace| {
++        if let Some(events) = trace.borrow_mut().as_mut() {
++            events.push(event);
++        }
++    });
++}
++
+ /// Contents of the `graph.bin` file.
+ #[derive(Deserialize, Serialize, Debug)]
+ pub(super) struct GraphLayerData<'a> {
+@@ -142,6 +178,14 @@ pub trait GraphLayersBase {
+             points_scorer
+                 .score_points(&mut points_ids, limit)?
+                 .for_each(|score_point| {
++                    #[cfg(test)]
++                    record_search_trace(SearchTraceEvent {
++                        kind: "score",
++                        source: Some(candidate.idx),
++                        target: score_point.idx,
++                        level,
++                        score: score_point.score,
++                    });
+                     search_context.process_candidate(score_point);
+                     visited_list.check_and_update_visited(score_point.idx);
+                 });
+@@ -286,6 +330,14 @@ pub trait GraphLayersBase {
+             idx: entry_point,
+             score: points_scorer.score_point(entry_point)?,
+         };
++        #[cfg(test)]
++        record_search_trace(SearchTraceEvent {
++            kind: "entry",
++            source: None,
++            target: entry_point,
++            level: top_level,
++            score: current_point.score,
++        });
+         for level in rev_range(top_level, target_level) {
+             check_process_stopped(is_stopped)?;
+             current_point =
+@@ -321,9 +373,19 @@ pub trait GraphLayersBase {
+                 links.push(link);
+             });
+ 
++            #[cfg(test)]
++            let source = current_point.idx;
+             points_scorer
+                 .score_points(links, limit)?
+                 .for_each(|score_point| {
++                    #[cfg(test)]
++                    record_search_trace(SearchTraceEvent {
++                        kind: "score",
++                        source: Some(source),
++                        target: score_point.idx,
++                        level,
++                        score: score_point.score,
++                    });
+                     if score_point.score > current_point.score {
+                         changed = true;
+                         current_point = score_point;
+@@ -547,7 +609,19 @@ impl GraphLayers {
+                 points_scorer,
+                 is_stopped,
+             )?],
+-            SearchEntry::Seeds(seeds) => seeds,
++            SearchEntry::Seeds(seeds) => {
++                #[cfg(test)]
++                for seed in seeds {
++                    record_search_trace(SearchTraceEvent {
++                        kind: "seed",
++                        source: None,
++                        target: seed.idx,
++                        level: 0,
++                        score: seed.score,
++                    });
++                }
++                seeds
++            }
+         };
+         let ef = max(ef, top);
+         let nearest = match algorithm {
+diff --git a/lib/segment/src/index/hnsw_index/tests/mod.rs b/lib/segment/src/index/hnsw_index/tests/mod.rs
+index c106a95b1..be58cc5b3 100644
+--- a/lib/segment/src/index/hnsw_index/tests/mod.rs
++++ b/lib/segment/src/index/hnsw_index/tests/mod.rs
+@@ -1,3 +1,4 @@
++mod test_city_filtered_export;
+ mod test_compact_graph_layer;
+ mod test_graph_connectivity;
+ mod test_heal_payload_links;

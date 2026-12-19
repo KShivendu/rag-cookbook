@@ -102,11 +102,13 @@ function scoredNeighbors({ graph, vectors, query, matches, source, level, limit,
     .map(link => ({ ...link, score: scoreEuclid(query, vectors[link.id]) }))
 }
 
-export function searchQdrantFiltered({ graph, vectors, countries, query, country, top = 5 }) {
+// `matches(id)` is the filter (country = X, population >= N, ...). The older
+// `countries` + `country` pair still works and means country = X.
+export function searchQdrantFiltered({ graph, vectors, countries, query, country, matches, top = 5 }) {
   const ef = graph.config.hnsw_ef
-  const matches = id => countries[id] === country
+  matches ||= id => countries[id] === country
   const filteredIds = []
-  for (let id = 0; id < countries.length; id++) if (matches(id)) filteredIds.push(id)
+  for (let id = 0; id < vectors.length; id++) if (matches(id)) filteredIds.push(id)
 
   const entry = selectEntry(graph, matches, filteredIds, query, vectors, ef, top)
   if (!entry) return { events: [], entryId: null, results: [], vectorScores: 0, filteredCount: 0 }
@@ -193,10 +195,11 @@ export function searchQdrantFiltered({ graph, vectors, countries, query, country
   }
 }
 
-export function exactFiltered({ vectors, countries, query, country, top = 5 }) {
+export function exactFiltered({ vectors, countries, query, country, matches, top = 5 }) {
+  matches ||= id => countries[id] === country
   const results = []
   for (let id = 0; id < vectors.length; id++) {
-    if (countries[id] !== country) continue
+    if (!matches(id)) continue
     results.push({ id, score: scoreEuclid(query, vectors[id]) })
   }
   results.sort((a, b) => b.score - a.score)

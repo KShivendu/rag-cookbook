@@ -71,7 +71,17 @@
     #controls { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
       padding: 8px 16px 10px; border-bottom: 1px solid var(--line); background: var(--bar); z-index: 5; }
     .group { display: flex; align-items: center; gap: 6px; }
-    .group.query { flex: 0 1 560px; min-width: 0; }
+    .group.query { flex: 0 1 560px; min-width: 0; position: relative; }
+    /* city suggestions: drawn by the page (a <datalist> barely works on phones) */
+    #suggest { position: absolute; top: calc(100% + 4px); left: 0; z-index: 50; margin: 0; padding: 4px 0; list-style: none;
+      background: var(--bar); border: 1px solid var(--line2); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+      max-height: min(320px, 50vh); overflow-y: auto; }
+    #suggest[hidden] { display: none; }
+    #suggest li { padding: 8px 12px; cursor: pointer; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #suggest li .rest { color: var(--muted); }
+    #suggest li.on, #suggest li:hover { background: var(--seg-on); color: var(--seg-on-text); }
+    #suggest li.on .rest, #suggest li:hover .rest { color: inherit; opacity: .75; }
+    @media (max-width: 760px) { #suggest li { padding: 11px 12px; font-size: 15px; } }
     #query-input { flex: 1; min-width: 0; background: var(--field); border: 1px solid var(--line2); color: var(--text);
       padding: 6px 10px; border-radius: 6px; }
     #query-input::placeholder { color: var(--dim); }
@@ -180,7 +190,15 @@
     @media (min-width: 761px) { #filter-select { width: 170px; flex: none; } }
     #filter-note b { color: var(--strong); }
     #filter-wrap[hidden], #plan-wrap[hidden] { display: none; }
-    @media (min-width: 761px) { #plan-select { width: 130px; flex: none; } }
+    @media (min-width: 761px) { #plan-select { width: 160px; flex: none; } }
+    #plan-badge { margin: 0 0 10px; padding: 7px 10px; border-radius: 7px; font-size: 12.5px; line-height: 1.45;
+      background: color-mix(in srgb, var(--check) 14%, transparent); border: 1px solid color-mix(in srgb, var(--check) 55%, transparent); }
+    #plan-badge[hidden] { display: none; }
+    #plan-badge .why { display: block; margin-top: 6px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--check) 35%, transparent); }
+    #plan-badge .tag { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 700;
+      letter-spacing: .03em; text-transform: uppercase; background: var(--check); color: #14213d; }
+    #plan-badge.flash { animation: plan-flash 1.6s ease-out; }
+    @keyframes plan-flash { 0%, 30% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--check) 70%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
     :root { --city-off: #3a4458; }
     :root[data-theme="light"] { --city-off: #c9ced6; }
     #legend .k.glow { background: var(--check); box-shadow: 0 0 6px 2px color-mix(in srgb, var(--check) 55%, transparent); width: 7px; height: 7px; }
@@ -330,9 +348,10 @@
     </header>
     <div id="controls">
       <div class="group query">
-        <input id="query-input" type="text" list="query-list" autocomplete="off" spellcheck="false"
+        <input id="query-input" type="text" autocomplete="off" spellcheck="false" role="combobox"
+          aria-autocomplete="list" aria-controls="suggest" aria-expanded="false"
           aria-label="Query" placeholder="city name, or lat, lon" />
-        <datalist id="query-list"></datalist>
+        <ul id="suggest" role="listbox" hidden></ul>
         <button id="run-btn" class="btn primary">Search</button>
       </div>
       <div class="group opts">
@@ -359,7 +378,8 @@
         </label>
         <label class="sel" id="plan-wrap" hidden><span class="lab">Search</span>
           <select id="plan-select" aria-label="How to search the filtered cities">
-          <option value="graph" selected>Graph search</option>
+          <option value="auto" selected>Auto (like Qdrant)</option>
+          <option value="graph">Graph search</option>
           <option value="scan">Full scan</option>
         </select>
         </label>
@@ -400,6 +420,7 @@
         <div class="panel-body">
           <section class="sec">
             <div class="sec-h"><span>Search path</span></div>
+            <p id="plan-badge" hidden></p>
             <ol id="layers"></ol>
             <p id="narration"></p>
             <p id="narration-sub"></p>
@@ -415,7 +436,7 @@
               <span><span class="k ring"></span>query</span>
               <span><span class="k glow"></span>distance check</span>
               <span><span class="k" style="background:var(--hot)"></span>top-10 result</span>
-              <span><span class="dash"></span>best so far</span>
+              <span id="legend-path"><span class="dash"></span>best so far</span>
               <span id="legend-off" hidden><span class="k" style="background:var(--city-off)"></span>filtered out</span>
             </div>
           </section>
@@ -428,7 +449,7 @@
     <button class="x" type="button" id="help-x" aria-label="Close">×</button>
     <h2>How to read this</h2>
     <p>Each city is a vector. With <b>Geographic</b> vectors, a city's vector is its position on the globe, so cities near each other on the map are near each other in vector space. With <b>Embedding</b> vectors, it's the mxbai embedding of the city's name, so nearest neighbours can sit on another continent.</p>
-    <p><b>Filter</b> keeps only the cities of one country, like a payload filter in Qdrant. The search may step only on cities that pass, so it runs on a graph that Qdrant built with extra links between cities of the same country. Without those links, a search could get stuck behind cities it isn't allowed to visit. <b>Search</b> switches between that graph search and a full scan, which checks every city in the country. Qdrant picks the scan for small filters and the graph for big ones.</p>
+    <p><b>Filter</b> keeps only the cities of one country, or only cities above a population, like a payload filter in Qdrant. The search may step only on cities that pass, so it runs on a graph that Qdrant built with extra links between cities of the same country, or of the same population range. Without those links, a search could get stuck behind cities it isn't allowed to visit. <b>Search</b> picks between that graph search and a full scan, which checks every city that passes. On <b>Auto</b> it decides like Qdrant's planner: a filter that matches fewer than 170 cities is scanned, a bigger one uses the graph. Filters by population are spread over the whole world, unlike a country. The box at the top of the panel says which one ran and why.</p>
     <p>HNSW stacks graphs in layers. Layer 0 links every city to its nearest neighbours. Each layer above keeps only a few cities<span id="help-layers"></span>.</p>
     <p>A search enters on the top layer and walks greedily, always moving to the neighbour closest to the query. When no neighbour is closer, it drops a layer and keeps walking on the denser graph. So the hops start long and get shorter.</p>
     <p>Glowing white dots are distance checks. The dashed line joins each new best match in order. Turn on <b>Layer links</b> to see the real graph edges on layer 1 and up.</p>
@@ -538,20 +559,46 @@
     // A filtered search runs on the graph Qdrant built for these same 10k cities
     // (qdrant_filtered_graph.json, payload_m = 16), replayed by qdrant_filtered_search.js,
     // which matches Qdrant's own results (check_qdrant_filtered_parity.mjs).
-    let qGraph = null, qSearch = null, qVectors = null, filterCountry = '', federLevels = null
+    let qGraph = null, qSearch = null, qVectors = null, filterValue = '', federLevels = null
     // 'graph': Qdrant's filtered HNSW search. 'scan': check every city that passes, one by one,
     // which is what Qdrant does when the filter matches fewer points than full_scan_threshold.
-    let filterPlan = 'graph'
+    let filterPlan = 'auto'
+    // Qdrant's planner: a filter that matches fewer points than full_scan_threshold is a full
+    // scan, otherwise a graph search (lib/segment/src/index/hnsw_index/hnsw/read_view/dispatch.rs).
+    // Qdrant's default threshold is 10 MB of vectors, sized for big collections: on these 10k
+    // tiny vectors every filter would scan. Here it is 2 KB = 170 cities, about what one
+    // filtered graph search checks on this graph (San Francisco to Japan 141, China 157,
+    // Russia 163), so the scan is picked when it costs about the same as the graph or less.
+    // The graph was built with the same threshold (2 KB of these 12-byte vectors = 170 cities),
+    // so only countries and population ranges with 170+ cities got extra links in it.
+    const fullScanThreshold = () => qGraph?.config?.full_scan_threshold || 150
+    // A filter value is a country name, or "pop:N" for population >= N.
+    const POP_STEPS = [100_000, 500_000, 1_000_000, 5_000_000]
+    const popShort = (n) => n >= 1e6 ? `${n / 1e6}M` : `${n / 1e3}k`
+    const isPop = (v) => v.startsWith('pop:')
+    const matcherFor = (v) => {
+      if (!isPop(v)) return (id) => countryOf(id) === v
+      const gte = +v.slice(4), pops = qGraph?.populations || []
+      return (id) => (pops[id] ?? -1) >= gte
+    }
+    const filterLabel = (v) => isPop(v) ? `${popShort(+v.slice(4))}+ people` : v      // short, for tags
+    const filterNoun = (v) => isPop(v) ? `cities with ${popShort(+v.slice(4))}+ people` : `cities in ${v}`
+    const countFor = (v) => { const m = matcherFor(v); let n = 0; for (let i = 0; i < geoCoords.length; i++) if (m(i)) n++; return n }
+    const planFor = (v) => filterPlan !== 'auto' ? filterPlan : countFor(v) < fullScanThreshold() ? 'scan' : 'graph'
+    const scanning = () => filterOn() && planFor(filterValue) === 'scan'
     const countryOf = (id) => { const n = mediaUrls[id] || ''; return n.slice(n.lastIndexOf(', ') + 2) }
     const filterAvailable = () => datasetSelect.value === 'demo10000' && sourceKind() === 'geo'
-    const filterOn = () => !!filterCountry && !!qGraph && filterAvailable()
-    const passes = (id) => !filterOn() || countryOf(id) === filterCountry
+    const filterOn = () => !!filterValue && !!qGraph && filterAvailable()
+    let filterMatch = () => true
+    const passes = (id) => !filterOn() || filterMatch(id)
+    const QDRANT_FILES_V = 2   // bump when qdrant_filtered_graph.json or qdrant_filtered_search.js change
     const loadQdrantGraph = async () => {
       if (qGraph) return
       setStatus('Loading the graph Qdrant built…')
+      // ?v= changes with the files, so a browser never pairs a new page with a cached old graph
       const [g, mod] = await Promise.all([
-        fetch('./qdrant_filtered_graph.json').then(r => r.json()),
-        import(`./qdrant_filtered_search.js?ts=${Date.now()}`)])
+        fetch(`./qdrant_filtered_graph.json?v=${QDRANT_FILES_V}`).then(r => r.json()),
+        import(`./qdrant_filtered_search.js?v=${QDRANT_FILES_V}`)])
       qGraph = g; qSearch = mod.searchQdrantFiltered
       setStatus('')
     }
@@ -561,9 +608,9 @@
     const qdrantRecords = (query, selfId) => {
       if (!qVectors || qVectors.length !== geoCoords.length)
         qVectors = geoCoords.map(g => latLonToXyz(g.lat, g.lon).map(Math.fround))
-      const countries = mediaUrls.map((_, i) => countryOf(i))
+      const matches = filterMatch = matcherFor(filterValue)
       const q = query.map(Math.fround)
-      const r = qSearch({ graph: qGraph, vectors: qVectors, countries, query: q, country: filterCountry, top: TOP_K + 1 })
+      const r = qSearch({ graph: qGraph, vectors: qVectors, matches, query: q, top: TOP_K + 1 })
       const sq = (id) => { const v = qVectors[id]; return (v[0] - q[0]) ** 2 + (v[1] - q[1]) ** 2 + (v[2] - q[2]) ** 2 }
       const top = r.events.length ? r.events[0].level : 0
       const recs = Array.from({ length: top + 1 }, () => [])
@@ -583,15 +630,19 @@
       for (let i = 1; i < recs.length; i++) if (!recs[i].length && cur != null) recs[i].push([cur, cur, sq(cur)])
       // how far down an unfiltered ranking the first city that passes sits
       const order = qVectors.map((_, i) => i).filter(i => i !== selfId).sort((a, b) => sq(a) - sq(b))
-      const firstAt = order.findIndex(i => countries[i] === filterCountry)
-      const filterInfo = { country: filterCountry, count: r.filteredCount, firstId: order[firstAt], firstRank: firstAt + 1,
+      const firstAt = order.findIndex(matches)
+      const filterInfo = { value: filterValue, label: filterLabel(filterValue), noun: filterNoun(filterValue), count: r.filteredCount, firstId: order[firstAt], firstRank: firstAt + 1,
         payloadChecks: r.events.filter(e => e.kind === 'payload-edge').length,
         graphChecks: recs.reduce((n, l) => n + l.filter(([a, b]) => a !== b).length, 0),   // same count as the Checks column
-        scan: filterPlan === 'scan' }
-      if (filterPlan === 'scan') {
+        scan: planFor(filterValue) === 'scan', auto: filterPlan === 'auto',
+        // Qdrant's start point: the first one in its list that passes the filter
+        top: qGraph.main_entry_points[0], entryAt: qGraph.main_entry_points.findIndex(e => matches(e.point_id)),
+        listSize: qGraph.main_entry_points.length, entryId: r.entryId, seeded: r.events[0]?.kind === 'seed' }
+      filterInfo.entry = qGraph.main_entry_points[filterInfo.entryAt] || null
+      if (filterInfo.scan) {
         // full scan: every city that passes, in id order (Qdrant walks the filtered ids in
         // order), no graph and no layers. Source '' means "no link drawn" for each check.
-        const ids = qVectors.map((_, i) => i).filter(i => countries[i] === filterCountry)
+        const ids = qVectors.map((_, i) => i).filter(matches)
         const list = ids.map((id, k) => (k === 0 ? [id, id, sq(id)] : ['', id, sq(id)]))
         const top = ids.slice().sort((a, b) => sq(a) - sq(b)).slice(0, TOP_K + 1)
         return { searchRecords: [list], topkResults: top.map(id => ({ id, dis: sq(id) })), filterInfo }
@@ -792,6 +843,7 @@
     }
     // the camera pose at fractional event index x
     const camPose = (x) => {
+      if (trace.filter?.scan && trace.scanCam) return trace.scanCam   // full scan: one still view of the country
       const h = headState(x), e = Math.min(trace.events.length - 1, Math.floor(x))
       // zoom eases in over the first event of each new layer (the "drop")
       let zoom = zoomForLevel(trace.events[e].level)
@@ -830,7 +882,8 @@
       const w = new Float64Array(total).fill(1)      // base: one equal time slice per comparison
       tr.minSecs = new Float64Array(total)           // real seconds an event must last, at any speed
       tr.dropAt = new Uint8Array(total)              // first event of each lower layer: zoom in
-      for (let k = 1; k < g.length; k++) {
+      // a full scan has no hops: a new best is just the next city in the list, so no glide time
+      for (let k = 1; k < g.length && !tr.filter?.scan; k++) {
         const e = g[k].eventIndex; if (e >= total) continue
         const arc = haversineKm(lonlat(g[k - 1].id), lonlat(g[k].id)) || 0
         // upper layers glide the arc; layer-0 best changes glide too, but quickly (most are a
@@ -869,7 +922,7 @@
         const checks = state === 'done' ? trace.levelChecks[l]
           : state === 'active' ? trace.levelPos[idx] : 0
         html += `<li class="${state}"><span class="sw" style="background:${levelColor(l)}"></span>` +
-          `<span>Layer ${l}${l === top ? ' <span class="muted">(entry)</span>' : ''}</span>` +
+          `<span>${trace.filter?.scan ? 'Full scan <span class="muted">(no graph)</span>' : `Layer ${l}${l === top ? ' <span class="muted">(entry)</span>' : ''}`}</span>` +
           `<span class="num">${fmtInt(l === 0 && trace.filter ? trace.filter.count : layerSizes[l] ?? 0)}</span><span class="num">${fmtInt(checks)}</span></li>`
       }
       $('#layers').innerHTML = html
@@ -879,7 +932,7 @@
       const L = e.level, prev = trace.events[i - 1]
       const fresh = !prev || prev.level !== L
       if (e.eventType === 'pop_candidate') {
-        if (i === 0 && trace.filter?.scan) return `Full scan: check all ${fmtInt(trace.filter.count)} cities in ${esc(trace.filter.country)} one by one, no graph. Start with <b>${shortName(e.targetId)}</b>.`
+        if (i === 0 && trace.filter?.scan) return `Full scan: check all ${fmtInt(trace.filter.count)} ${esc(trace.filter.noun)} one by one, no graph. Start with <b>${shortName(e.targetId)}</b>.`
         if (i === 0) return `Enter layer ${L} at <b>${shortName(e.targetId)}</b>, the graph's entry point.`
         if (fresh) return `No neighbour is closer. Drop to layer ${L} and continue from <b>${shortName(e.targetId)}</b>.`
         return `Layer ${L}: look at the neighbours of <b>${shortName(e.targetId)}</b>.`
@@ -905,7 +958,7 @@
       if (done) {
         narrationEl.innerHTML = `Found the top 10 with <b>${fmtInt(trace.checks)}</b> distance checks.`
         narrationSub.textContent = trace.filter
-          ? `A full scan would check all ${fmtInt(trace.filter.count)} cities in ${trace.filter.country}.`
+          ? `A full scan would check all ${fmtInt(trace.filter.count)} ${esc(trace.filter.noun)}.`
           : `A full scan would check all ${fmtInt(cityCount)} cities.`
         const first = trace.topk.find(t => t.rank === 1)
         sheetSummary.innerHTML = first
@@ -914,7 +967,7 @@
       } else if (e) {
         narrationEl.innerHTML = narrate(e, eventIdx)
         narrationSub.textContent = narrateSub(e)
-        sheetSummary.innerHTML = `<span style="color:${levelColor(activeLevel)}">●</span> Layer ${activeLevel}  ·  ${narrate(e, eventIdx).replace(/<[^>]+>/g, '')}`
+        sheetSummary.innerHTML = `<span style="color:${levelColor(activeLevel)}">●</span> ${trace.filter?.scan ? 'Full scan' : `Layer ${activeLevel}`}  ·  ${narrate(e, eventIdx).replace(/<[^>]+>/g, '')}`
       }
     }
 
@@ -923,6 +976,10 @@
     const headState = (x) => {
       const greedy = trace.greedy
       let lastReached = 0, flyK = -1, flyFrac = 0
+      if (trace.filter?.scan) {         // full scan: the marker sits on the best city so far, no flight
+        for (let k = 1; k < greedy.length && greedy[k].eventIndex <= Math.floor(x); k++) lastReached = k
+        return { lastReached, flyK, flyFrac, pos: lonlat(greedy[lastReached].id) }
+      }
       for (let k = 1; k < greedy.length; k++) {
         const rf = Math.max(0, Math.min(1, x - greedy[k].eventIndex))
         if (rf >= 1) { lastReached = k; continue }
@@ -967,7 +1024,7 @@
       // so the head tracks the comparison front (no lag) and long hops get travel time.
       const { lastReached, flyK, flyFrac, pos } = headState(eIdx)
       const segs = []
-      for (let i = 0; i < lastReached; i++)
+      for (let i = 0; i < lastReached && !trace.filter?.scan; i++)
         segs.push({ a: lonlat(greedy[i].id), b: lonlat(greedy[i + 1].id), frac: 1, level: greedy[i + 1].level })
       let headNode = greedy[lastReached]
       camTarget = headNode ? lonlat(headNode.id) : null; camLevel = headNode ? headNode.level : 0
@@ -991,7 +1048,7 @@
 
       // intermediate comparisons: glow the neighbors most recently compared to the query
       // (each event = one distance evaluation), fading over a trailing window; clears at end.
-      const WIN = 12, glowFeats = [], edgeFeats = []
+      const WIN = trace.filter?.scan ? 12 * SCAN_SPEEDUP : 12, glowFeats = [], edgeFeats = []
       if (!done) {
         for (let i = Math.max(0, eventIdx - WIN + 1); i <= eventIdx; i++) {
           const e = events[i], ll = e && lonlat(e.targetId); if (!ll) continue
@@ -1011,6 +1068,25 @@
       renderPanel(eventIdx, done)
       stepCount.textContent = `${fmtInt(done ? total : eventIdx + 1)} / ${fmtInt(total)}`
       scrub.value = String(Math.round(progress * 1000))
+    }
+
+    // a camera that shows every city that passes the filter (longitudes unwrapped around the
+    // first, so Russia's far east past the date line stays next to the rest). A filter that
+    // spans the world (population) gets the whole globe.
+    const filterCam = (matches) => {
+      let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity, ref = null
+      geoCoords.forEach((g, i) => {
+        if (!g || !matches(i)) return
+        let lng = g.lon; if (ref == null) ref = lng
+        while (lng - ref > 180) lng -= 360; while (lng - ref < -180) lng += 360
+        w = Math.min(w, lng); e = Math.max(e, lng); s = Math.min(s, g.lat); n = Math.max(n, g.lat)
+      })
+      if (ref == null) return null
+      if (e - w > 200) return { ...HOME() }
+      const cam = map.cameraForBounds([[w, s], [e, n]], { padding: 60, maxZoom: 6 })
+      if (!cam) return null
+      const c = maplibregl.LngLat.convert(cam.center)
+      return { center: [c.lng, c.lat], zoom: Math.max(isMobile() ? 0.4 : 1.2, cam.zoom) }
     }
 
     // when a search ends, zoom out to show the query and all ten results
@@ -1071,7 +1147,7 @@
         const exact = new Set(exactTopIds(trace.queryLL, trace.targetId))
         const hits = shown.filter(t => exact.has(String(t.id))).length
         const want = Math.min(TOP_K, exact.size), pool = trace.filter
-          ? `all ${fmtInt(trace.filter.count)} cities in ${trace.filter.country}` : `all ${fmtInt(cityCount)}`
+          ? `all ${fmtInt(trace.filter.count)} ${esc(trace.filter.noun)}` : `all ${fmtInt(cityCount)}`
         recallEl.textContent = hits === want
           ? `Same ${want === TOP_K ? '10 cities' : fmtInt(want) + (want === 1 ? ' city' : ' cities')} as a full scan of ${pool}.`
           : `${Math.round(100 * hits / want)}% of these match a full scan of ${pool}${trace.filter ? '' : ' cities'}.`
@@ -1087,10 +1163,17 @@
     // The pace is fixed per check, so a short search plays short: at 1x the timeline runs 12
     // weight units a second (a check is 1 unit), which plays the unfiltered San Francisco search
     // (118 units) in the same ~10 s as before, and a 36-check Australia-only search in ~3.7 s.
-    const UNITS_PER_SEC = 12, MIN_SECS = 2
+    // A full scan plays 4x faster per check (a scan of India's 883 cities would otherwise take
+    // 74 s); the note under the narration gives both check counts, so the cost stays readable.
+    const UNITS_PER_SEC = 12, MIN_SECS = 2, SCAN_SPEEDUP = 4
     const advanceProgress = (p, dt) => {
       const total = trace.events.length, cum = trace.cum
-      const base = speedMul / Math.max(MIN_SECS, (trace.W || total) / UNITS_PER_SEC)   // timeline per second
+      const ups = UNITS_PER_SEC * (trace.filter?.scan ? SCAN_SPEEDUP : 1)
+      // past 20 s of checks the rest plays 4x faster: a 558-check search for cities with 100k+
+      // people would otherwise take 47 s before any long-hop glides
+      let secs = (trace.W || total) / ups
+      if (secs > 20) secs = 20 + (secs - 20) / 4
+      const base = speedMul / Math.max(MIN_SECS, secs)   // timeline per second
       for (let guard = 0; dt > 1e-6 && p < 1 && guard < 64; guard++) {
         const e = Math.min(total - 1, Math.floor(scheduleEventIdx(p))), ms = trace.minSecs[e]
         const rate = ms > 0 ? Math.min(base, (cum[e + 1] - cum[e]) / ms) : base
@@ -1156,6 +1239,33 @@
     // forgiving city lookup: case and accents ignored; "paris" or "paris, france" finds
     // "Paris, Île-de-France, France" (first = lowest id, i.e. the dataset's own order)
     const norm = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+    // search-box suggestions: names starting with what was typed first, then names containing it
+    let normNames = []
+    const suggestEl = $('#suggest')
+    const hideSuggest = () => { suggestEl.hidden = true; suggestEl.innerHTML = ''; $('#query-input').setAttribute('aria-expanded', 'false') }
+    const showSuggest = (raw) => {
+      const q = norm(raw)
+      if (!q || /^[-+\d.]/.test(q)) { hideSuggest(); return }        // empty, or typing "lat, lon"
+      const starts = [], has = []
+      // match the city's own name ("kyo" finds Kyoto, not Setagaya in Tokyo prefecture);
+      // after a comma, match the whole "city, region, country" string ("paris, fr")
+      const whole = q.includes(',')
+      for (let id = 0; id < normNames.length && starts.length < 8; id++) {
+        const full = normNames[id]; if (!full) continue
+        const n = whole ? full : full.slice(0, (full.indexOf(',') + 1 || full.length + 1) - 1)
+        if (n.startsWith(q)) starts.push(id); else if (has.length < 8 && n.includes(q)) has.push(id)
+      }
+      const ids = starts.concat(has).slice(0, 8)
+      if (!ids.length) { hideSuggest(); return }
+      suggestEl.innerHTML = ids.map(id => { const name = mediaUrls[id], k = name.indexOf(', ')
+        return `<li role="option" data-id="${id}">${esc(k < 0 ? name : name.slice(0, k))}<span class="rest">${k < 0 ? '' : esc(name.slice(k))}</span></li>` }).join('')
+      suggestEl.style.width = $('#query-input').offsetWidth + 'px'
+      suggestEl.hidden = false; $('#query-input').setAttribute('aria-expanded', 'true')
+    }
+    const pickSuggest = (id) => {
+      $('#query-input').value = mediaUrls[id]; hideSuggest(); $('#query-input').blur()
+      runByTargetId(id)
+    }
     const findCity = (q) => {
       const nq = norm(q)
       if (wordToId[nq] != null) return wordToId[nq]
@@ -1175,28 +1285,67 @@
     let filterListFor = null
     const syncFilterUi = () => {
       $('#filter-wrap').hidden = !filterAvailable()
-      if (filterAvailable() && filterListFor !== datasetSelect.value) {
+      // population counts need the Qdrant graph file, so the list is rebuilt once it loads
+      const listKey = datasetSelect.value + (qGraph?.populations ? '+pop' : '')
+      if (filterAvailable() && filterListFor !== listKey) {
         const counts = new Map()
         mediaUrls.forEach((_, i) => { const c = countryOf(i); counts.set(c, (counts.get(c) || 0) + 1) })
-        filterSelect.innerHTML = '<option value="">No filter</option>' + [...counts]
+        const popOpts = POP_STEPS.map(n => { const v = `pop:${n}`
+          return `<option value="${v}">${popShort(n)}+ people${qGraph?.populations ? ` (${fmtInt(countFor(v))})` : ''}</option>` }).join('')
+        filterSelect.innerHTML = '<option value="">No filter</option>' +
+          `<optgroup label="Population">${popOpts}</optgroup><optgroup label="Country">` + [...counts]
           .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-          .map(([c, n]) => `<option value="${esc(c)}">${esc(c)} only (${fmtInt(n)})</option>`).join('')
-        filterSelect.value = filterCountry
-        filterListFor = datasetSelect.value
+          .map(([c, n]) => `<option value="${esc(c)}">${esc(c)} only (${fmtInt(n)})</option>`).join('') + '</optgroup>'
+        filterSelect.value = filterValue
+        filterListFor = listKey
       }
       $('#legend-off').hidden = !filterOn()
       $('#plan-wrap').hidden = !filterOn()
+      $('#legend-path').style.visibility = scanning() ? 'hidden' : ''
+      // upper-layer hub dots belong to the graph: a full scan doesn't use them
+      if (map.getLayer('hubs')) map.setLayoutProperty('hubs', 'visibility', scanning() ? 'none' : 'visible')
     }
     const ordinal = (n) => { const r = n % 100, s = (r >= 11 && r <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'); return fmtInt(n) + s }
+    // what the planner decided and why, at the top of the panel
+    const renderPlanBadge = () => {
+      const el = $('#plan-badge'), f = trace?.filter
+      el.hidden = !f
+      if (!f) return
+      const T = fullScanThreshold(), t = fmtInt(T)
+      const n = `The filter matches ${fmtInt(f.count)} <b>${esc(f.noun)}</b>`
+      const why = f.count < T ? `${n}, under the full-scan threshold of ${t}` : `${n}, over the full-scan threshold of ${t}`
+      const tag = `<span class="tag">${f.scan ? 'Full scan' : 'Graph search'}</span>`
+      el.innerHTML = f.auto
+        ? `${tag}Qdrant's planner picked ${f.scan ? 'a full scan' : 'the graph'}. ${why}, so ${f.scan
+            ? 'checking every one costs about as much as a graph search.' : 'a graph search checks far fewer of them than a scan would.'}`
+        : `${tag}Forced. ${why}, so Qdrant would pick ${f.count < T ? 'a full scan' : 'the graph'}.`
+      const topName = `${shortName(f.top.point_id)} (${esc(countryOf(f.top.point_id))}, layer ${f.top.level})`
+      // where the graph search starts, and why (Qdrant's get_entry_point in entry_points.rs)
+      const groups = `one per group of extra links: each country and each population range with ${fmtInt(fullScanThreshold())}+ cities`
+      let why2 = ''
+      if (f.entryAt === 0)
+        why2 = `<b>Why layer ${f.top.level}?</b> The graph's top city, ${topName}, passes the filter, so the search starts there and walks down like an unfiltered one.`
+      else if (f.entry)
+        why2 = `<b>Why layer ${f.entry.level}?</b> An unfiltered search starts at the graph's top city, ${topName}. It fails the filter, so the search can't use it.` +
+          ` Qdrant keeps a list of ${fmtInt(f.listSize)} start cities: that top city, then ${groups}.` +
+          ` It takes the first one that passes: number ${fmtInt(f.entryAt + 1)}, ${shortName(f.entry.point_id)}.` +
+          (f.entry.level === 0 ? ' The extra links exist only on layer 0, so the search starts there.' : '')
+      else if (f.seeded)
+        why2 = `<b>Why layer 0?</b> None of Qdrant's ${fmtInt(f.listSize)} start cities passes the filter, so it starts from the first matching cities in id order, on layer 0.`
+      else if (f.entryId != null)
+        why2 = `<b>Why this start?</b> None of Qdrant's ${fmtInt(f.listSize)} start cities passes the filter. It falls back to a backup set of high-layer cities and starts at ${shortName(f.entryId)}.`
+      if (!f.scan && why2) el.innerHTML += `<span class="why">${why2}</span>`
+      el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash')
+    }
     const renderFilterNote = () => {
+      renderPlanBadge()
       const el = $('#filter-note'), f = trace?.filter
       el.hidden = !f
       if (!f) return
-      let h = `Only cities in <b>${esc(f.country)}</b> pass the filter, ${fmtInt(f.count)} of ${fmtInt(cityCount)}. The search never checks a grey city.`
+      let h = `Only <b>${esc(f.noun)}</b> pass the filter, ${fmtInt(f.count)} of ${fmtInt(cityCount)}. The search never checks a grey city.`
       if (f.firstRank > TOP_K) h += ` The closest one, ${shortName(f.firstId)}, is only the ${ordinal(f.firstRank)} closest city overall.` +
         ` Searching first and filtering after would need the top ${fmtInt(f.firstRank)} to find even one.`
-      h += `<br>Graph search: ${fmtInt(f.graphChecks)} checks. Full scan: ${fmtInt(f.count)} checks.` +
-        ` Qdrant scans when a filter matches fewer points than its <code>full_scan_threshold</code>, and uses the graph above it.`
+      h += `<br>Graph search: ${fmtInt(f.graphChecks)} checks. Full scan: ${fmtInt(f.count)} checks${f.scan ? ', played 4x faster' : ''}.`
       el.innerHTML = h
     }
     const rerunLast = async () => {
@@ -1207,13 +1356,15 @@
     }
     $('#plan-select').addEventListener('change', async (ev) => {
       filterPlan = ev.target.value
+      syncFilterUi()
       if (feder && filterOn()) await rerunLast()
     })
     filterSelect.addEventListener('change', async () => {
-      filterCountry = filterSelect.value
-      if (filterCountry) {
-        try { await loadQdrantGraph() } catch (err) { setStatus(`Couldn't load the Qdrant graph: ${err.message}`, true); filterCountry = ''; filterSelect.value = '' }
+      filterValue = filterSelect.value
+      if (filterValue) {
+        try { await loadQdrantGraph() } catch (err) { setStatus(`Couldn't load the Qdrant graph: ${err.message}`, true); filterValue = ''; filterSelect.value = '' }
       }
+      if (filterValue && qGraph) filterMatch = matcherFor(filterValue)
       nodeLevels = filterOn() ? qdrantLevels() : federLevels
       rebuildAllCities(); syncFilterUi()
       if (feder) await rerunLast()
@@ -1326,15 +1477,12 @@
       const mod = await import(`${ds.words}?ts=${Date.now()}`)
       mediaUrls = mod.mediaUrls || mod.default || []
       geoCoords = mod.geoCoords || []
-      wordToId = {}; shortToId = {}
-      const dl = $('#query-list'); dl.innerHTML = ''
-      const frag = document.createDocumentFragment()
+      wordToId = {}; shortToId = {}; normNames = []
       mediaUrls.forEach((name, id) => {
         const n = norm(name), sn = n.split(',')[0].trim()
-        wordToId[n] = id; (shortToId[sn] ||= []).push(id)
-        if (id < 3000) { const o = document.createElement('option'); o.value = name; frag.appendChild(o) }
+        wordToId[n] = id; (shortToId[sn] ||= []).push(id); normNames[id] = n
       })
-      dl.appendChild(frag)
+      hideSuggest()
       lastRun = carry
       await loadIndex(activeIndexFile())
     }
@@ -1356,6 +1504,7 @@
         checks: levelChecks.reduce((a, b) => a + b, 0),
         queryLL: targetLngLat || (targetId != null ? lonlat(targetId) : null) }
       trace.filter = sr.filterInfo || null
+      if (trace.filter?.scan) trace.scanCam = filterCam(filterMatch)
       renderFilterNote()
       trace.cum = buildTimeline(trace)
       window.__trace = trace   // debug hook (per-jump timing)
@@ -1538,7 +1687,24 @@
     })
 
     $('#run-btn').addEventListener('click', runQuery)
-    $('#query-input').addEventListener('keydown', e => { if (e.key === 'Enter') runQuery() })
+    $('#query-input').addEventListener('keydown', e => {
+      const items = [...suggestEl.children], on = items.findIndex(li => li.classList.contains('on'))
+      if (!suggestEl.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault()
+        const next = (on + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+        items.forEach((li, i) => li.classList.toggle('on', i === next)); items[next]?.scrollIntoView({ block: 'nearest' })
+        return
+      }
+      if (e.key === 'Escape') { hideSuggest(); return }
+      if (e.key === 'Enter') { if (!suggestEl.hidden && on >= 0) pickSuggest(+items[on].dataset.id); else { hideSuggest(); runQuery() } }
+    })
+    $('#query-input').addEventListener('input', e => showSuggest(e.target.value))
+    $('#query-input').addEventListener('blur', () => setTimeout(hideSuggest, 150))
+    // pointerdown, not click: it fires before the input loses focus, so a tap always lands
+    suggestEl.addEventListener('pointerdown', e => {
+      const li = e.target.closest('li'); if (!li) return
+      e.preventDefault(); pickSuggest(+li.dataset.id)
+    })
     $('#query-input').addEventListener('focus', e => e.target.select())
     $('#random-btn').addEventListener('click', () => { if (feder) { setStatus(''); runByTargetId(Math.floor(Math.random() * mediaUrls.length)) } })
     // "my location": blue dot where you are, then search from there (geo) or from your nearest city
