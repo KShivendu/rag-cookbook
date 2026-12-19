@@ -178,6 +178,8 @@
     #topk li.wait { display: block; color: var(--muted); font-style: italic; padding: 4px 0; }
     #topk li.new { animation: topk-in .7s ease-out; }
     @keyframes topk-in { from { background: color-mix(in srgb, var(--hot) 28%, transparent); } to { background: transparent; } }
+    #topk li.self .nm { color: var(--muted); }
+    #topk li.self { border-bottom: 1px solid var(--line, rgba(127,127,127,.25)); margin-bottom: 2px; }
     #topk .km { color: var(--km); font-variant-numeric: tabular-nums; font-size: 12px; }
     #recall { margin: 8px 0 0; font-size: 12px; }
     #legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; color: var(--muted); font-size: 12px; }
@@ -1118,14 +1120,17 @@
       const best = new Map(), self = trace.targetId != null ? String(trace.targetId) : null
       for (let i = 0; i <= eventIdx; i++) {
         const e = trace.events[i]
-        if (e.level !== 0 || e.targetId === self) continue
+        if (e.level !== 0) continue
         if (!best.has(e.targetId) || e.dist < best.get(e.targetId)) best.set(e.targetId, e.dist)
       }
-      return [...best].sort((a, b) => a[1] - b[1]).slice(0, TOP_K).map(([id, dis], i) => ({ id, dis, rank: i + 1 }))
+      // the query city itself, once found, is #0 (an exact match); neighbours are 1..10
+      const head = self != null && best.has(self) ? [{ id: self, dis: best.get(self), rank: 0 }] : []
+      best.delete(self)
+      return head.concat([...best].sort((a, b) => a[1] - b[1]).slice(0, TOP_K).map(([id, dis], i) => ({ id, dis, rank: i + 1 })))
     }
     let prevTopIds = new Set()
     const renderTopkPanel = (eventIdx = trace.events.length - 1, done = true) => {
-      const shown = done ? trace.topk.filter(t => t.rank >= 1 && t.rank <= TOP_K) : runningTopk(eventIdx)
+      const shown = done ? trace.topk.filter(t => t.rank <= TOP_K) : runningTopk(eventIdx)
       $('#topk-ctx').textContent = trace.queryLabel
       const recallEl = $('#recall')
       if (!shown.length) {
@@ -1136,16 +1141,18 @@
         const km = kmFromQuery(t.id)
         const tip = `${cityName(t.id)}  ·  distance ${Number.isFinite(t.dis) ? t.dis.toFixed(4) : '?'}`
         const fresh = !done && prevTopIds.size && !prevTopIds.has(String(t.id))
-        return `<li class="${fresh ? 'new' : ''}" title="${esc(tip)}"><span class="rk">${t.rank}</span>` +
-          `<span class="nm">${shortName(t.id)}<span class="rg">${regionName(t.id)}</span></span>` +
+        const self = t.rank === 0
+        return `<li class="${fresh ? 'new' : ''}${self ? ' self' : ''}" title="${esc(tip)}"><span class="rk">${t.rank}</span>` +
+          `<span class="nm">${shortName(t.id)}<span class="rg">${self ? 'exact match' : regionName(t.id)}</span></span>` +
           `<span class="km">${km == null ? '' : fmtKm(km)}</span></li>`
       }).join('')
       prevTopIds = new Set(shown.map(t => String(t.id)))
-      if (!done) { recallEl.textContent = `Best ${shown.length} ${shown.length === 1 ? 'city' : 'cities'} checked so far. The list can still change.`; return }
+      const nbrs = shown.filter(t => t.rank >= 1)
+      if (!done) { recallEl.textContent = `Best ${nbrs.length} ${nbrs.length === 1 ? 'city' : 'cities'} checked so far. The list can still change.`; return }
       // recall vs a full scan: exact for the geographic index (its vectors are the coordinates)
       if (sourceKind() === 'geo' && trace.queryLL) {
         const exact = new Set(exactTopIds(trace.queryLL, trace.targetId))
-        const hits = shown.filter(t => exact.has(String(t.id))).length
+        const hits = nbrs.filter(t => exact.has(String(t.id))).length
         const want = Math.min(TOP_K, exact.size), pool = trace.filter
           ? `all ${fmtInt(trace.filter.count)} ${esc(trace.filter.noun)}` : `all ${fmtInt(cityCount)}`
         recallEl.textContent = hits === want
